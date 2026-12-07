@@ -1,5 +1,7 @@
 # Waveshare touchscreen MP3 player
 
+**Where the project stands (done / have / need / to do):** [PROJECT-STATUS.md](PROJECT-STATUS.md)
+
 **Feature branch `feature/wifi-usb-upload`:** Wi-Fi upload with QR codes, USB drive
 mode, two physical buttons, an earbuds build, and a Mac companion app. `241abed` boots and
 plays on the board. **2026-11-20 update (not flashed yet):** upload-page fix (DNS +
