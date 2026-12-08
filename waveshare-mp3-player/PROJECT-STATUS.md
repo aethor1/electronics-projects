@@ -2,6 +2,8 @@
 
 Last updated 2026-12-07. Nothing new has been tested on hardware since 2026-11-25.
 
+**Deadline: everything done by Thu 2026-12-24.** Day-by-day plan: [GOOGLE-TASKS.md](GOOGLE-TASKS.md).
+
 ## Done
 
 | What | Evidence |
@@ -20,22 +22,39 @@ Branch `feature/wifi-usb-upload` is draft PR #1. `main` is still the known-good 
 
 - Waveshare board, 16 GB microSD, 3000 mAh battery pack (JLJLUP LP103665)
 - 2× 1500 µF capacitors (only needed for the later stereo upgrade)
-- Panasonic RP-HJE120 earbuds and "earbud adapters" (still to confirm these are 3.5 mm panel jacks)
+- Panasonic RP-HJE120 earbuds
+- Two 3.5 mm panel jacks, one of them a spare
 - Stock speaker (its cable gets reused for the earbud wiring)
 - Multimeter, momentary buttons, wire
+- Electrical tape and heat-shrink for insulation
+- **No resistors at all**
 
 ## Need
 
 | Item | For | Blocking? |
 | --- | --- | --- |
-| Adafruit MiniBoost (ordered, not arrived) | Stereo earbuds only | No: mono works without it |
-| Resistor kit with **150 kΩ** in the R7 package size (check 0402 vs 0603 first) | Charge current from 2 A down to 1.2 A | Not for first use; first charges are supervised |
-| 1 kΩ ×3 (R47 + 2 bleeders) and 33 Ω ×2 (optional earbud limit) | Stereo upgrade / hearing margin | No |
-| 2× 16–33 Ω resistors | Dummy loads for audio tests | Nice to have |
-| Kapton tape, heat-shrink | Insulating the jack wiring and later the booster | Yes, for the earbud wiring |
-| 1.25 mm 4-pin lead for J9 | Only if the stock speaker cable gets damaged | No |
+| Adafruit MiniBoost (ordered, not arrived; re-order if it won't land by Mon 12/14) | Stereo earbuds only | No: mono works without it |
+| 150 kΩ SMD for R7, in R7's package size (check 0402 vs 0603 first) | Charge current from 2 A down to 1.2 A | Not for first use; first charges are supervised |
+| 1 kΩ SMD ×1 in R47's size | R47, stereo only | Stereo only |
+| 1 kΩ through-hole ×2 | Bleeders, stereo only | Stereo only |
+| 2× 16–33 Ω through-hole, 1/4 W | Dummy loads for the audio check before the first listen | Nice to have; AC volts at the jack works without them |
 | A Mac to borrow | Building the Mac app | Only for the Mac app |
 | Filament and calipers | Enclosure | Only for the case |
+
+## Mono vs stereo earbuds
+
+Decide on **Tue 12/15**. If the MiniBoost **and** the resistors are both in hand, do stereo on Sat/Sun 12/19–12/20. Otherwise mono is final.
+
+| | Mono (bridged speaker output) | Stereo (single-ended headphone mode) |
+| --- | --- | --- |
+| Needs | Stock speaker cable, one jack, heat-shrink/tape | MiniBoost, R8 removed, R47 = 1 kΩ, 2× 1500 µF caps, 2× 1 kΩ bleeders |
+| Wiring | Wire A → tip + ring, wire B → sleeve, sleeve **isolated** from GND | Each channel goes through a cap to tip / ring, sleeve → GND |
+| Gets you | Same sound in both ears, no new parts, works today | True left/right, full amp voltage on battery, no pop on plug-in |
+| Risk | Sleeve touching GND shorts the amp output | More soldering, including SMD rework |
+
+**Bleeders:** the caps block DC, but the jack side of each cap can float and pick up charge. That charge pops when you plug in. A 1 kΩ resistor from each jack signal to GND drains it to 0 V. Only the stereo build has caps, so only stereo needs bleeders.
+
+**Volume by PWM:** you could filter a PWM pin into the amp's DC volume pin instead of the knob. That's a hardware mod (disconnect the pot wiper, add an RC filter, give up a GPIO), and the firmware's digital volume slider already does the same job, so it isn't worth it.
 
 ## To do (in order)
 
@@ -58,8 +77,8 @@ Branch `feature/wifi-usb-upload` is draft PR #1. `main` is still the known-good 
 9. **Runtime test:** full charge, then play until the auto-shutoff.
 10. **Enclosure:** measure, CAD in Onshape, print, fit, then check charging temperature inside the case.
 11. **Mac app:** build on a borrowed Mac with `mac-app/build-app.sh`, fix compile errors, test USB and Wi-Fi sending.
-12. **Wrap up:** load songs, take photos, update docs, mark PR #1 ready and merge.
-13. **Optional:** stereo upgrade (MiniBoost, R47 = 1 kΩ, capacitors, bleeders, R7 = 150 kΩ) once the parts arrive.
+12. **Wrap up:** load songs, take photos, update docs, mark PR #1 ready for review (don't merge).
+13. **Stereo upgrade, 12/19–12/20, only if the parts are in by 12/15:** MiniBoost, R47 = 1 kΩ, capacitors, bleeders. Swap R7 to 150 kΩ whenever it arrives, before the in-case charge test.
 
 ## Risks to plan around
 
