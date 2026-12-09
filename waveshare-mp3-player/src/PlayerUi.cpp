@@ -8,10 +8,10 @@
 namespace ui {
 namespace {
 
-constexpr uint32_t kBody = 0x111513, kPanel = 0x1C2220, kPanelHi = 0x283029, kLine = 0x2D3631;
-constexpr uint32_t kInk = 0xE9EEE6, kMuted = 0x8E9A92;
-constexpr uint32_t kLcd = 0x9BBC0F, kLcdMid = 0x8BAC0F, kLcdDark = 0x306230, kLcdInk = 0x0F380F;
-constexpr uint32_t kAccent = 0xB0306A, kAccentDown = 0x8A2453;
+constexpr uint32_t kBody = 0x120E1A, kPanel = 0x1D1729, kPanelHi = 0x2A2140, kLine = 0x342A4A;
+constexpr uint32_t kInk = 0xEDE8F5, kMuted = 0x9A90AE;
+constexpr uint32_t kLcd = 0xC9B8F0, kLcdMid = 0xB8A4E8, kLcdDark = 0x6A4FA8, kLcdInk = 0x2A1650;
+constexpr uint32_t kAccent = 0x8B5CF6, kAccentDown = 0x6D3FD9;
 constexpr int kW = 240, kHeaderH = 26, kNavY = 272;
 
 Actions act;

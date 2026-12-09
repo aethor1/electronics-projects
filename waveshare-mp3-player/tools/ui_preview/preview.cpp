@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     display.hor_res = 240; display.ver_res = 320; display.draw_buf = &buffer; display.flush_cb = flush;
     lv_disp_t *disp = lv_disp_drv_register(&display);
     // Same theme call as the firmware's main.cpp.
-    lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x9BBC0F), lv_color_hex(0xB0306A), true, &lv_font_montserrat_14));
+    lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x8B5CF6), lv_color_hex(0xC9B8F0), true, &lv_font_montserrat_14));
 
     ui::create(ui::Actions{}, true, player::kDefaultVolume);
     const size_t afterCreate = heapUsed();

@@ -51,6 +51,8 @@ static Preferences prefs;
 static const char *const kVolumeKey = PLAYER_EARBUDS ? "vol_ear" : "vol";
 static uint8_t volumeLevel = player::kDefaultVolume;
 static bool volumeDirty;
+static const char *const kLastPlayedKey = "last";
+static String lastPlayed;
 static uint32_t volumeChangedAt;
 static String basenameOf(const String &path) { return path.substring(path.lastIndexOf('/') + 1); }
 static bool isMp3(const String &path) {
@@ -170,7 +172,9 @@ static bool playPath(const String &path,bool sd) {
     AudioCommand c = {}; c.action=START; c.sd=sd;
     strlcpy(c.path,path.c_str(),sizeof(c.path));
     lastActivity=millis();
-    return audioSend(c);
+    if(!audioSend(c)) return false;
+    if(path!=lastPlayed) { lastPlayed=path; prefs.putString(kLastPlayedKey,path); }
+    return true;
 }
 // The audio task is the only writer of the gain; this just queues the level.
 static void setVolumeLevel(uint8_t level) {
@@ -280,7 +284,7 @@ static void createUI() {
     display.hor_res=240; display.ver_res=320; display.draw_buf=&drawBuffer; display.flush_cb=flushDisplay;
     lv_disp_t *disp=lv_disp_drv_register(&display);
     // Same theme call as tools/ui_preview; PlayerUi.cpp styles everything on top of it.
-    lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(0x9BBC0F),lv_color_hex(0xB0306A),true,&lv_font_montserrat_14));
+    lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(0x8B5CF6),lv_color_hex(0xC9B8F0),true,&lv_font_montserrat_14));
     static lv_indev_drv_t input; lv_indev_drv_init(&input);
     input.type=LV_INDEV_TYPE_POINTER; input.read_cb=readTouch; touchDevice=lv_indev_drv_register(&input);
     lv_timer_set_period(input.read_timer,player::kTouchFallbackMs);
@@ -595,9 +599,10 @@ void setup() {
         if(flashReady && LittleFS.exists("/test.mp3")) tracks.push_back({"/test.mp3",false});
     }
     std::sort(tracks.begin(),tracks.end(),[](const Track &a,const Track &b){return a.path.compareTo(b.path)<0;});
-    const auto found=std::find_if(tracks.begin(),tracks.end(),[](const Track &track){return track.path=="/Music/TLC - No Scrubs.mp3";});
+    lastPlayed=prefs.getString(kLastPlayedKey,"");
+    const auto found=std::find_if(tracks.begin(),tracks.end(),[](const Track &track){return track.path==lastPlayed;});
     if(found!=tracks.end()) selectedTrack=found-tracks.begin();
-    booting=false; populateBrowser(); updateStorage(); playTrack(selectedTrack);
+    booting=false; populateBrowser(); updateStorage(); playTrack(selectedTrack); sendAction(PAUSE);
     if(!audioReady) ui::setMessage("Audio task could not start.");
     readyMs=millis(); lastActivity=millis();
     if(Serial) Serial.printf("UI_READY boot_ms=%u songs=%u cpu_mhz=%u\n",readyMs,unsigned(tracks.size()),getCpuFrequencyMhz());
