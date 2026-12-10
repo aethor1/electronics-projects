@@ -56,7 +56,7 @@ void worker(void *) {
         stop(); state.running=false; state.paused=false; state.failed=true;
         strlcpy(state.error,message,sizeof(state.error));
     };
-    auto start=[&](const char *path,bool sd) {
+    auto start=[&](const char *path,bool sd,uint32_t offset,uint32_t elapsed) {
         const AudioState kept=state;
         stop(); state=AudioState{}; state.sd=sd; state.releases=kept.releases;
         state.volume=kept.volume; state.gainQ12=kept.gainQ12;
@@ -66,6 +66,7 @@ void worker(void *) {
         if(!source->open(path)) { fail("Cannot open this song."); return; }
         state.bytes=source->getSize();
         if(!state.bytes || !skipTags(*source)) { fail("Invalid or truncated MP3 tag."); return; }
+        if(offset>source->getPos() && offset<state.bytes && source->seek(int32_t(offset),SEEK_SET)) activeMs=uint64_t(elapsed)*1000;
         buffered.reset(new(std::nothrow) BufferedSource(*source,compressedMemory,sizeof(compressedMemory)));
         if(!buffered) { fail("Not enough memory to start audio."); return; }
         attached=true;
@@ -87,10 +88,10 @@ void worker(void *) {
                     output.setVolume(state.volume); state.gainQ12=output.gainQ12();
                 } else if(command.action==RELEASE) {
                     stop(); state.running=false; state.paused=false; ++state.releases;
-                } else if(command.action==START) start(command.path,command.sd);
+                } else if(command.action==START) start(command.path,command.sd,command.offset,command.elapsed);
                 else if(!state.running && state.path[0] && command.action!=PAUSE) {
                     char path[player::kMaxPath]; strlcpy(path,state.path,sizeof(path));
-                    const bool sd=state.sd; start(path,sd);
+                    const bool sd=state.sd; start(path,sd,0,0);
                 } else if(state.running) {
                     const bool paused=command.action==TOGGLE ? !state.paused : command.action==PAUSE;
                     if(paused!=state.paused) {

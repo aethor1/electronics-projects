@@ -43,6 +43,10 @@ static Transfer transfer=Transfer::None, transferRequest=Transfer::None;
 static bool transferExitRequested, usbCancelArmed;
 static uint32_t transferStartedAt, transferUiAt, usbEjectedAt;
 static TaskHandle_t uiTaskHandle;
+static bool resumeAfterWifi;
+constexpr uint32_t kUsbResumeMagic=0x52534D31;
+struct UsbResume { uint32_t magic; bool sd; uint32_t offset, elapsed; char path[player::kMaxPath]; };
+RTC_NOINIT_ATTR static UsbResume usbResume;
 // On-screen volume, saved in NVS 1.5 s after the last change (not on every slider step).
 // Earbuds use their own key, so a speaker-build level never carries over.
 static Preferences prefs;
@@ -165,9 +169,9 @@ static void sendAction(Action action) {
     AudioCommand c = {}; c.action = action;
     if (!audioSend(c)) ui::setMessage("Busy; try again.");
 }
-static bool playPath(const String &path,bool sd) {
+static bool playPath(const String &path,bool sd,uint32_t offset=0,uint32_t elapsed=0) {
     if (!audioReady || booting || transfer!=Transfer::None || path.length()>=player::kMaxPath) return false;
-    AudioCommand c = {}; c.action=START; c.sd=sd;
+    AudioCommand c = {}; c.action=START; c.sd=sd; c.offset=offset; c.elapsed=elapsed;
     strlcpy(c.path,path.c_str(),sizeof(c.path));
     lastActivity=millis();
     if(!audioSend(c)) return false;
@@ -372,6 +376,8 @@ static void updateWifiOverlay(const upload::Status &s) {
 }
 static void startWifi() {
     if(!sdReady) { ui::setAddHint("No microSD card, so there is nowhere to save songs."); return; }
+    const AudioState before=snapshot();
+    resumeAfterWifi=before.running && !before.paused;
     sendAction(PAUSE); // Wi-Fi runs on the audio core; pause instead of risking dropouts.
     transfer=Transfer::Wifi; transferExitRequested=false;
     transferStartedAt=transferUiAt=millis();
@@ -387,6 +393,7 @@ static void stopWifi() {
     if(s.filesSaved) rescanLibrary();
     else { sdUsed=SD_MMC.usedBytes(); updateStorage(); }
     lastActivity=millis();
+    if(resumeAfterWifi) { resumeAfterWifi=false; sendAction(RESUME); }
     Serial.printf("WIFI_UPLOAD OFF added=%u\n",unsigned(s.filesSaved));
 }
 static void startUsb() {
@@ -394,11 +401,17 @@ static void startUsb() {
     if(!sdReady) { ui::setAddHint("No microSD card to share over USB."); return; }
     // The computer will write raw sectors: the audio task must close its song file first.
     if(audioReady) {
+        const AudioState playing=snapshot();
+        usbResume.magic=0;
+        if(playing.running && !playing.paused) {
+            usbResume.sd=playing.sd; usbResume.offset=playing.position; usbResume.elapsed=playing.elapsed;
+            strlcpy(usbResume.path,playing.path,sizeof(usbResume.path)); usbResume.magic=kUsbResumeMagic;
+        }
         const uint32_t before=snapshot().releases;
         AudioCommand c={}; c.action=RELEASE;
         bool released=audioSend(c);
         for(int i=0; released && i<200 && snapshot().releases==before; ++i) delay(10);
-        if(!released || snapshot().releases==before) { ui::setAddHint("Player busy; try USB again."); return; }
+        if(!released || snapshot().releases==before) { usbResume.magic=0; ui::setAddHint("Player busy; try USB again."); return; }
     }
     transfer=Transfer::Usb; usbCancelArmed=false; transferExitRequested=false; usbEjectedAt=0;
     transferStartedAt=transferUiAt=millis();
@@ -578,7 +591,16 @@ void setup() {
     lastPlayed=prefs.getString(kLastPlayedKey,"");
     const auto found=std::find_if(tracks.begin(),tracks.end(),[](const Track &track){return track.path==lastPlayed;});
     if(found!=tracks.end()) selectedTrack=found-tracks.begin();
-    booting=false; populateBrowser(); updateStorage(); playTrack(selectedTrack); sendAction(PAUSE);
+    const bool resume=usbResume.magic==kUsbResumeMagic && esp_reset_reason()==ESP_RST_SW;
+    usbResume.magic=0;
+    const String resumePath=resume ? String(usbResume.path) : String();
+    const auto resumed=std::find_if(tracks.begin(),tracks.end(),[&](const Track &track){return resume && track.path==resumePath;});
+    booting=false; updateStorage();
+    if(resumed!=tracks.end()) {
+        selectedTrack=resumed-tracks.begin();
+        playPath(resumePath,resumed->sd,usbResume.offset,usbResume.elapsed);
+        populateBrowser();
+    } else { populateBrowser(); playTrack(selectedTrack); sendAction(PAUSE); }
     if(!audioReady) ui::setMessage("Audio task could not start.");
     readyMs=millis(); lastActivity=millis();
     if(Serial) Serial.printf("UI_READY boot_ms=%u songs=%u cpu_mhz=%u\n",readyMs,unsigned(tracks.size()),getCpuFrequencyMhz());
