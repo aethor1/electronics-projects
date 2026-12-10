@@ -33,11 +33,9 @@ static player::WakeGesture wakeGesture;
 static lv_disp_draw_buf_t drawBuffer;
 static lv_color_t drawPixels[240 * 24];
 struct Track { String path; bool sd; };
-struct Entry { String path; bool directory; uint32_t size; };
 static std::vector<Track> tracks;
-static std::vector<Entry> entries;
 static int selectedTrack = 0;
-static String folder = "/";
+static const char *const kLibraryTitle = "ALL SONGS";
 // Add music: Wi-Fi upload or USB drive. While either is active, playback controls,
 // the file browser and the buttons are ignored, and the screen stays awake.
 enum class Transfer : uint8_t { None, Wifi, Usb };
@@ -192,11 +190,13 @@ static void loadVolume() {
     if(PLAYER_EARBUDS && level>player::kDefaultVolume) level=player::kDefaultVolume; // never boot louder in earbuds
     setVolumeLevel(level); volumeDirty=false;
 }
+static void populateBrowser();
 static void playTrack(int index) {
     if (booting || tracks.empty()) return;
     selectedTrack = (index + int(tracks.size())) % tracks.size();
     if (!playPath(tracks[selectedTrack].path,tracks[selectedTrack].sd) && uiReady)
         ui::setMessage("Cannot queue this song.");
+    if (uiReady) populateBrowser();
 }
 static void flushDisplay(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels) {
     if (screenPixels) {
@@ -239,44 +239,23 @@ static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
 }
 static void populateBrowser();
 static void openItem(size_t index) {
-    if (index>=entries.size() || transfer!=Transfer::None) return;
-    Entry entry=entries[index];
-    if (entry.directory) { folder=entry.path; populateBrowser(); return; }
-    if (isMp3(entry.path)) {
-        auto found=std::find_if(tracks.begin(),tracks.end(),[&](const Track &t){return t.sd&&t.path==entry.path;});
-        if (found==tracks.end() && tracks.size()<player::kMaxTracks) {
-            tracks.push_back({entry.path,true}); found=tracks.end()-1;
-        }
-        if (found!=tracks.end()) playTrack(found-tracks.begin());
-        else if (!playPath(entry.path,true)) ui::setMessage("Song path too long or player busy.");
-        ui::showTab(ui::kPlayer);
-    } else {
-        String text=String("microSD: ")+entry.path+"\n"+String(entry.size)+" bytes";
-        text += "\n\nThis player plays MP3 files.";
-        ui::showDetails("File details",text.c_str());
-    }
+    if (index>=tracks.size() || transfer!=Transfer::None) return;
+    playTrack(int(index));
+    ui::showTab(ui::kPlayer);
 }
 static void populateBrowser() {
-    entries.clear();
-    if (!sdReady) { ui::setFiles(folder.c_str(),{},booting?"Reading microSD...":"microSD could not be mounted."); return; }
-    File dir=SD_MMC.open(folder);
-    if (!dir || !dir.isDirectory()) { ui::setFiles(folder.c_str(),{},"Folder unavailable"); return; }
-    File f;
-    while (entries.size()<128 && (f=dir.openNextFile())) {
-        String name=basenameOf(f.name()); String path=folder=="/" ? "/"+name : folder+"/"+name;
-        if (name.startsWith(".")) { f.close(); continue; } // macOS/upload metadata and temp files
-        entries.push_back({path,f.isDirectory(),unsigned(f.size())}); f.close();
+    if (booting) { ui::setFiles(kLibraryTitle,{},"Reading microSD..."); return; }
+    if (!sdReady && tracks.empty()) { ui::setFiles(kLibraryTitle,{},"microSD could not be mounted."); return; }
+    const String playing=selectedTrack<int(tracks.size()) ? tracks[selectedTrack].path : "";
+    std::vector<ui::FileItem> items; items.reserve(tracks.size());
+    for (const Track &t : tracks) {
+        String name=basenameOf(t.path);
+        if (isMp3(name)) name.remove(name.length()-4);
+        items.push_back({name.c_str(),false,t.path==playing});
     }
-    dir.close();
-    std::sort(entries.begin(),entries.end(),[](const Entry &a,const Entry &b){
-        if(a.directory!=b.directory) return a.directory>b.directory; return a.path<b.path;
-    });
-    const String playing=snapshot().path;
-    std::vector<ui::FileItem> items; items.reserve(entries.size());
-    for (const Entry &e : entries) items.push_back({basenameOf(e.path).c_str(),e.directory,!e.directory && e.path==playing});
-    String count=String(entries.size())+" ITEMS - TAP A SONG TO PLAY";
-    if(entries.size()==128) count="FIRST 128 ITEMS SHOWN";
-    ui::setFiles(folder.c_str(),items,entries.empty()?"This folder is empty.":count.c_str());
+    String count=String(tracks.size())+(tracks.size()==1?" SONG":" SONGS")+" - TAP ONE TO PLAY";
+    if(scanLimited || tracks.size()>=player::kMaxTracks) count="FIRST "+String(tracks.size())+" SONGS SHOWN";
+    ui::setFiles(kLibraryTitle,items,tracks.empty()?"No songs yet. Use ADD to load some.":count.c_str());
 }
 static void createUI() {
     lv_init(); lv_disp_draw_buf_init(&drawBuffer,drawPixels,nullptr,240*24);
@@ -294,9 +273,6 @@ static void createUI() {
     actions.next=[]{ playTrack(selectedTrack+1); };
     actions.volume=[](uint8_t level){ lastActivity=millis(); setVolumeLevel(level); };
     actions.openItem=openItem;
-    actions.folderUp=[]{
-        int slash=folder.lastIndexOf('/'); folder=slash<=0?"/":folder.substring(0,slash); populateBrowser();
-    };
     actions.addWifi=[]{ transferRequest=Transfer::Wifi; };
     actions.addUsb=[]{ transferRequest=Transfer::Usb; };
     actions.overlayDone=[]{ transferExitRequested=true; };
@@ -558,7 +534,7 @@ static void serialCommand(const String &line) {
     else if(line=="add") ui::showTab(ui::kAdd);
     else if(line=="storage" || line=="info") ui::showTab(ui::kInfo);
     else if(line=="player") ui::showTab(ui::kPlayer);
-    else if(line=="music" && transfer==Transfer::None) { folder="/Music"; populateBrowser(); ui::showTab(ui::kLibrary); }
+    else if(line=="music" && transfer==Transfer::None) { populateBrowser(); ui::showTab(ui::kLibrary); }
     else if(line=="shot") {
         // Allocate/copy the diagnostic framebuffer only while taking a shot.
         screenPixels=static_cast<uint16_t*>(ps_calloc(240*320,2));
@@ -578,7 +554,7 @@ void setup() {
     loadVolume();
     LCD_Init(); Touch_SetWakeTask(xTaskGetCurrentTaskHandle());
     Backlight_Init(); Set_Backlight(player::kBrightness);
-    tracks.reserve(player::kMaxTracks); entries.reserve(128);
+    tracks.reserve(player::kMaxTracks);
     createUI(); // A visible UI before card scans or imports; no fixed USB wait.
     setupButtons();
     pinMode(21,OUTPUT); digitalWrite(21,HIGH); delay(10); SD_MMC.setPins(14,17,16);

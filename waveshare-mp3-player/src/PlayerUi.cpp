@@ -328,9 +328,10 @@ void setVolume(uint8_t level) {
 void setFiles(const char *folder, const std::vector<FileItem> &items, const char *footer) {
     lv_obj_clean(fileList);
     setText(folderLabel, folder);
-    if (strcmp(folder, "/")) lv_obj_clear_flag(upButton, LV_OBJ_FLAG_HIDDEN);
+    const bool nested = folder[0] == '/' && folder[1];
+    if (nested) lv_obj_clear_flag(upButton, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(upButton, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_x(folderLabel, strcmp(folder, "/") ? 60 : 12);
+    lv_obj_set_x(folderLabel, nested ? 60 : 12);
     for (size_t i = 0; i < items.size(); ++i) {
         const FileItem &item = items[i];
         lv_obj_t *row = lv_obj_create(fileList);

@@ -70,14 +70,14 @@ int main(int argc, char **argv) {
     std::vector<ui::FileItem> many;
     for (int i = 0; i < 128; ++i)
         many.push_back({"Some Artist - A fairly long song title number " + std::to_string(i) + ".mp3", false, false});
-    ui::setFiles("/Music", many, "First 128 items shown");
+    ui::setFiles("ALL SONGS", many, "FIRST 128 SONGS SHOWN");
     const size_t fullFolder = heapUsed();
 
     std::vector<ui::FileItem> items = {
-        {"Old Phone Rips", true, false}, {"Road Trip", true, false}, {"Billie Eilish - Birds of a Feather.mp3", false, false},
-        {"Malcolm Todd - Chest Pain.mp3", false, false}, {"TLC - No Scrubs.mp3", false, true},
-        {"Tame Impala - The Less I Know the Better.mp3", false, false}, {"The Strokes - Reptilia.mp3", false, false}};
-    ui::setFiles("/Music", items, "7 ITEMS - TAP A SONG TO PLAY");
+        {"Billie Eilish - Birds of a Feather", false, false}, {"Malcolm Todd - Chest Pain", false, false},
+        {"TLC - No Scrubs", false, true}, {"Tame Impala - The Less I Know the Better", false, false},
+        {"The Strokes - Reptilia", false, false}};
+    ui::setFiles("ALL SONGS", items, "5 SONGS - TAP ONE TO PLAY");
     ui::showTab(ui::kLibrary);
     shot("3-library");
 
