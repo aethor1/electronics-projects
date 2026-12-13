@@ -748,6 +748,7 @@ static void finishUsb() {
 static void startUsb() {
     if(!usbdrive::supported()) return;
     if(!sdReady) { ui::setAddHint("No microSD card to share over USB."); return; }
+    closeApp();
     // The computer will write raw sectors: the audio task must close its song file first.
     if(audioReady) {
         const AudioState playing=snapshot();
