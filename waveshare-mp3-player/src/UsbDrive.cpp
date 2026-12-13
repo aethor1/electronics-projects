@@ -25,6 +25,14 @@ struct CardAccess : fs::SDMMCFS {
     static sdmmc_card_t *get(fs::SDMMCFS &fs) { return fs.*(&CardAccess::_card); }
 };
 
+uint32_t drivePhy = 0;
+
+void phyToSerial() {
+    CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,
+                        RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+    CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PHY_SEL);
+}
+
 struct Locked {
     Locked() { xSemaphoreTake(cardLock, portMAX_DELAY); }
     ~Locked() { xSemaphoreGive(cardLock); }
@@ -86,6 +94,8 @@ bool begin(const char **error) {
     if (started) {
         exported = true;
         msc.mediaPresent(true);
+        REG_WRITE(RTC_CNTL_USB_CONF_REG, drivePhy);
+        delay(400);
         tud_connect();
         return true;
     }
@@ -125,7 +135,9 @@ void end() {
         card = nullptr;
     }
     tud_disconnect();
-    delay(100);
+    delay(400);
+    drivePhy = REG_READ(RTC_CNTL_USB_CONF_REG);
+    phyToSerial();
     exported = false;
 }
 
@@ -133,9 +145,7 @@ void restorePort() {
     if (started) {
         // Same register changes as the core's usb_switch_to_cdc_jtag() (esp32-hal-tinyusb.c).
         periph_module_disable(PERIPH_USB_MODULE);
-        CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,
-                            RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
-        CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PHY_SEL);
+        phyToSerial();
         delay(50);
     }
 }

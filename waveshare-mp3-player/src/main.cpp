@@ -46,7 +46,8 @@ enum class Transfer : uint8_t { None, Wifi, Usb };
 static Transfer transfer=Transfer::None, transferRequest=Transfer::None;
 static bool transferExitRequested, usbCancelArmed, musicAddedRequested, resumeAfterUsb;
 static int powerRequest=-1;
-static uint32_t usbSignature;
+static uint32_t usbSignature, usbTestAt;
+static bool usbTestAdded;
 static uint32_t transferStartedAt, transferUiAt, usbEjectedAt, usbNoteUntil;
 static TaskHandle_t uiTaskHandle;
 static bool resumeAfterWifi;
@@ -712,6 +713,7 @@ static void closeUsb() {
     takeCardBack();
     if(cardSignature()!=usbSignature) usbdrive::restartPlayer();
     usbResume.magic=0; prefs.remove("position");
+    Serial.setTxTimeoutMs(250);
     ui::closeOverlay(); transfer=Transfer::None; lastActivity=millis();
     if(!tracks.empty()) startTrack(selectedTrack,usbResume.positionMs,!resumeAfterUsb);
 }
@@ -759,6 +761,10 @@ static void serviceUsb() {
         if(!usbEjectedAt) { usbEjectedAt=now; ui::setUsbStatus("Ejected. Restarting with the new songs..."); }
         else if(now-usbEjectedAt>=1500) usbdrive::restartPlayer();
         return;
+    }
+    if(usbTestAt && int32_t(now-usbTestAt)>=0) {
+        usbTestAt=0; usbCancelArmed=true;
+        (usbTestAdded ? musicAddedRequested : transferExitRequested)=true;
     }
     if(transferExitRequested || musicAddedRequested) {
         const bool added=musicAddedRequested;
@@ -926,6 +932,10 @@ static void serialCommand(const String &line) {
     if(line=="wifi-on") { transferRequest=Transfer::Wifi; return; }
     if(line=="wifi-off") { if(transfer==Transfer::Wifi) transferExitRequested=true; return; }
     if(line=="usb-drive") { transferRequest=Transfer::Usb; return; }
+    if(line.startsWith("usb-cancel ") || line.startsWith("usb-added ")) {
+        usbTestAdded=line.startsWith("usb-added "); usbTestAt=millis()+1000*line.substring(line.indexOf(' ')+1).toInt();
+        transferRequest=Transfer::Usb; return;
+    }
     if(line=="rescan") { if(transfer==Transfer::None) rescanLibrary(); return; }
     if(line=="screen-off") {
         lastActivity=millis()-player::kGameScreenOffAfterMs; applyScreenPolicy(); return;

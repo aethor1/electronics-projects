@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'mp3-v*'
+    branches:
+      - 'release-check/**'
 
 permissions: {}
 
@@ -35,7 +37,8 @@ jobs:
           tag = os.environ["GITHUB_REF_NAME"]
           header = Path("include/PlayerConfig.h").read_text(encoding="utf-8")
           match = re.search(r'(?m)^\s*constexpr char kFirmwareVersion\[\]\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*;', header)
-          if not match or tag != "mp3-v" + match[1]:
+          rehearsal = os.environ["GITHUB_REF_TYPE"] == "branch"
+          if not match or (not rehearsal and tag != "mp3-v" + match[1]):
               raise SystemExit("::error file=waveshare-mp3-player/include/PlayerConfig.h::The release tag must match kFirmwareVersion.")
           parts = match[1].split(".")
           if len(match[1]) > 20 or any(str(int(part)) != part for part in parts):
@@ -88,6 +91,7 @@ jobs:
 
   publish:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
