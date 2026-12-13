@@ -647,7 +647,7 @@ void openUsb() {
     lv_obj_t *badge = box(overlay, 92, 40, 56, 56, kLcd, 28);
     centeredText(badge, LV_SYMBOL_USB, &lv_font_montserrat_28, kLcdInk);
     const char *steps[] = {"Plug into a Mac or PC with USB-C.", "Copy MP3s into the Music folder.",
-                           "Eject the drive on the computer."};
+                           "Eject it on the computer.\nThe player restarts."};
     for (int i = 0; i < 3; ++i) {
         const int y = 106 + i * 40;
         lv_obj_t *n = box(overlay, 14, y + 2, 22, 22, kPanelHi, 11);
@@ -655,7 +655,7 @@ void openUsb() {
         centeredText(n, digit, &lv_font_unscii_8, kHi);
         text(overlay, steps[i], &lv_font_montserrat_14, kInk, 46, y, 182);
     }
-    text(overlay, "Restarts by itself after you eject.", &lv_font_montserrat_12, kMuted, 14, 224, 212);
+    text(overlay, "Didn't restart? Tap Added music.", &lv_font_montserrat_12, kMuted, 14, 224, 212);
     usbStatus = text(overlay, "Starting USB...", &lv_font_montserrat_12, kHi, 14, 246, 212, LV_LABEL_LONG_DOT);
     lv_obj_set_height(usbStatus, 30);
     pillButton(overlay, "Added music", 98, 282, 130, true, [](lv_event_t *) { if (act.musicAdded) act.musicAdded(); });
