@@ -4,25 +4,29 @@
 
 | Area | Now |
 | --- | --- |
-| Power | GPIO7 is driven high first thing at boot, so the board stays on after BAT_PWR is released. Tap = screen off/on, hold 1.5 s = power off |
+| Power | GPIO7 is driven high first thing at boot, so the board stays on after `BAT_PWR` is released. One click = sleep (turns itself fully off after 8 hours asleep, or at once if the battery is low); hold 1 s = menu with Sleep, Power off, Restart. After power off, hold it to turn on |
 | Battery | GPIO8 voltage gives %, time left and time to full on the Info tab. Starts from guesses (120 mA playing, 1.5 A charging) and learns the real numbers. Shuts down after 15 s under 3.30 V |
+| Touch / scroll | Song list scrolls properly: touch reports that drop out for under 60 ms no longer count as letting go |
+| Buttons | BOOT: click = volume up, double click = next song, hold = volume down. External to GND: GPIO43 (J8 pin 9) click = volume down, double = previous; GPIO44 (J8 pin 10) click = volume up, double = next. RESET is wired to the chip's reset pin, so it always restarts and can never be a volume button |
 | Seek | Drag the bar on Now Playing. Lengths come from each song's Xing header |
 | Playing | Next song starts by itself. Shuffle is saved. A song that fails to open is skipped, 3 in a row at most |
 | Library | Up to 512 songs (was 128), title + artist rows. The artist is the folder name, or the part before " - " |
-| Playlists | `.m3u8` files in `/Playlists` on the card show up in the Songs tab. Nothing writes them yet; the companion app will |
-| Queue | Written but hidden (`kQueueEnabled = false`) until the companion app decides what is turned on |
-| Screens | Deeper purple, Apps tab (empty), file size removed, time left on the right |
+| Playlists | `.m3u8` files in `/Playlists` on the card show up in the Songs tab |
+| Settings & Apps | `/Player/settings.txt` (from the Mac app) controls theme colours, the queue, a Delete song option (both off unless switched on there), and which games show in Apps. See [APP-CONTRACT.md](APP-CONTRACT.md) |
+| USB drive | Cancel closes the screen without a restart. "Added music" restarts to load new music, or says "No music was added". Ejecting on the computer still restarts by itself |
+| Earbuds volume | Earbuds build starts at 65% volume the first time, then remembers her level |
+| Card updates | `/Player/update.bin` + `/Player/update.txt`, SHA-256 checked, written to a spare slot; goes back to the old version if the new one does not start |
+| Screens | Deeper purple default theme, Apps tab, file size removed, time left on the right |
 
-There is no delete button on the player. That belongs to the companion app as an option.
-
-**Checked on the board (USB power, speaker build):** 201 songs listed, boot in 1.9 s, seek while playing and
-paused, next song starting by itself, shuffle and previous, 24 spot checks of starting and seeking, all new screens,
-USB drive copy of 200 songs with eject and restart. **Not checked:** anything on battery, the power button, dragging
-the bar by finger, earbuds, side buttons.
+**Checked on the board (USB power, speaker build, earlier revision):** 201 songs listed, boot in 1.9 s, seek while playing and
+paused, next song starting by itself, shuffle and previous, 24 spot checks of starting and seeking, new screens,
+USB drive copy of 200 songs with eject and restart. **NOT yet tested on the real player:** scroll fix, power button
+sleep/menu, BOOT and external buttons, USB Cancel/"Added music", earbuds 65% volume, `/Player/settings.txt` (theme,
+queue, delete, games), card firmware updates, dragging the seek bar by finger, and everything on battery power.
 
 The battery % cannot tell "no pack plugged in" apart from "charging": with USB only, ignore the number.
 
-Serial commands added: `battery`, `seek <seconds>`, `shuffle`, `volume <0-100>`, `songs`, `playlists`, `open <row>`, `apps`, `power-off`.
+Serial commands added: `battery`, `seek <seconds>`, `shuffle`, `volume <0-100>`, `songs`, `playlists`, `queue`, `open <row>`, `menu <row>`, `menu-close`, `play-next`, `delete`, `apps`, `app <index>`, `app-close`, `sleep`, `power-off`, `restart`, `power-menu`.
 
 **Status:** `241abed` was flashed by the owner on 2026-11-20: boots, plays from SD, `wifi-on`
 starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compile + host-test
@@ -59,7 +63,7 @@ starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compi
    count; only page/API requests do).
 4. Volume: slider feel, level after reboot, no distortion at 100 with the knob all the way up
    (if it distorts, lower `kSpeakerMaxGainQ12`), and VolumeUp/VolumeDown if mapped.
-5. Earbuds build: boots at most at its default (74 = 65/4096) and never above 160/4096.
+5. Earbuds build: starts at 65% (44/4096) the first time, then remembers her level, and never goes above 160/4096.
 6. New UI on the real LCD: colors, pixel font legibility, touch targets (nav, slider), QR
    scanning distance, LVGL heap with a 128-file folder (`status` heap; preview: 60 KB of 96 KB).
 
@@ -70,12 +74,12 @@ starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compi
 - Only the audio task changes the gain (`SET_VOLUME` command); the UI just queues it.
 - Speaker: default **54** (= old 5/64, +0.05 dB), max = **-6 dB** below full scale (6.4x the old
   fixed level). No boost above unity.
-- Earbuds: 100 on the slider = the hard cap 160/4096 (compile-time checked), default **74**
-  (= 65/4096). Stored separately (`vol_ear`) and never restored above the default at boot.
+- Earbuds: 100 on the slider = the hard cap 160/4096 (compile-time checked), default **65**
+  (= 44/4096). Stored separately (`vol_ear`): starts at 65% the first time, then remembers her level.
 - **The analog knob still sets the ceiling after the DAC.** Turn it fully up to let the slider
   cover the whole range.
 
-New **Add** tab (tabs are now Play / Library / Add / Info):
+New **Add** tab (tabs are now Play / Songs / Apps / Add / Info):
 
 ## Wi-Fi upload (iPhone or Mac)
 
@@ -111,11 +115,13 @@ Add → USB drive ─► audio closes its file ─► card exported as "Addy MP3
 - The board's USB port normally is the USB-Serial/JTAG port (flashing + serial). Drive
   mode starts TinyUSB, which takes the port over, so **the COM port disappears** until
   the player restarts. Flashing and `inspect_player.py` are unchanged otherwise.
-- Exit is always a restart (eject, Cancel, or 5 min without a computer). Before the
-  restart the USB PHY is handed back to USB-Serial/JTAG (that setting survives a
-  software reset). If the COM port ever doesn't come back, unplug/replug or hold
-  BOOT + tap RESET.
-- Cancel while a computer has the drive open asks for a second tap ("eject first").
+- Ejecting on the computer restarts the player by itself. Cancel (or 5 min without a
+  computer) closes the screen without a restart unless files on the card changed. "Added
+  music" restarts to load new music, or says "No music was added". Before a restart the
+  USB PHY is handed back to USB-Serial/JTAG (that setting survives a software reset). If
+  the COM port ever doesn't come back, unplug/replug or hold BOOT + tap RESET.
+- Cancel or "Added music" while a computer has accessed the drive asks for a second tap
+  ("eject first").
 - Writes `/.addys-mp3-player` so the Mac app can recognise the card.
 - Dot-files (`._Song.mp3` from macOS, temp files) are now skipped by the scanner and
   the file browser.
@@ -123,37 +129,40 @@ Add → USB drive ─► audio closes its file ─► card exported as "Addy MP3
 
 ## Physical buttons
 
-GPIO43 (J8 pin 9) and GPIO44 (J8 pin 10), each to GND, internal pull-ups. These are UART0
-TX/RX: the boot ROM prints on GPIO43, so use a ~1 kΩ series resistor.
+On-board **BOOT** (GPIO0) and two external buttons to GND: **GPIO43 (J8 pin 9)** and
+**GPIO44 (J8 pin 10)**, internal pull-ups. GPIO43/44 are UART0 TX/RX: the boot ROM prints
+on GPIO43, so use a ~1 kΩ series resistor if there isn't already one on the board.
+The on-board **RESET** button is wired to the chip's reset pin, so it always restarts the
+player and can never be a volume button.
 
-The mapping is a placeholder until it's decided. Change only the six lines in
-`include/PlayerConfig.h`:
+Current mapping in `include/PlayerConfig.h` (not yet tested on the real player):
 
-| | Single | Double | Long (0.7 s) |
+| | Single | Double | Hold (0.7 s) |
 | --- | --- | --- | --- |
-| Button A (GPIO43) | Play/pause | — | — |
-| Button B (GPIO44) | Next | Previous | — |
+| BOOT (GPIO0) | Volume up | Next | Volume down (repeats) |
+| Button A (GPIO43, J8 pin 9) | Volume down | Previous | — |
+| Button B (GPIO44, J8 pin 10) | Volume up | Next | — |
 
 Actions available: `PlayPause`, `Next`, `Previous`, `Restart`, `WakeScreen`, `VolumeUp`,
 `VolumeDown` (±5), `None`.
 A button with no double/long action reacts on release; otherwise a single click waits
-out the 350 ms double-click window. Media buttons work with the screen off and don't
+out the 300 ms double-click window. Media buttons work with the screen off and don't
 wake it. Debounce 25 ms. Ignored while Wi-Fi/USB mode is open.
 
 ## Earbuds build
 
 `platformio.exe run -e earbuds`: mono, for earbuds wired across the bridged speaker output. The
 bridge doubles the voltage, so the cap is half the old one: 160/4096 (`kEarbudMaxGainQ12`,
-compile-time checked), starting at 65/4096. ESP8266Audio's `SetGain` is a no-op, so nothing can
-bypass the cap. **Start with the knob at its lowest; the cap value needs a real
-listening/dummy-load check.** Never put earbuds on the speaker build.
+compile-time checked), starting at 65% (44/4096) the first time and then remembering her level.
+ESP8266Audio's `SetGain` is a no-op, so nothing can bypass the cap. **Start with the knob at its
+lowest; the cap value needs a real listening/dummy-load check.** Never put earbuds on the speaker build.
 
 Calculated full-scale loudness in the RP-HJE120 (16 ohm, 96 dB/mW), knob all the way up. R55 keeps the
 knob from going past about +6 to +10 dB of amp gain, depending on the pot's 20% tolerance:
 
 | Build and slider | Jack voltage | Loudness |
 | --- | --- | --- |
-| Earbuds, 74 (default) | 0.07-0.11 V | 90-94 dB |
+| Earbuds, 65 (default) | 0.05-0.07 V | 87-91 dB |
 | Earbuds, 100 (cap) | 0.16-0.26 V | 98-102 dB |
 | Speaker build by mistake | 2.1-3.3 V | 120-124 dB, dangerous |
 

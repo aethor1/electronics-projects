@@ -1,6 +1,6 @@
 # Project status: done, have, need, to do
 
-Last updated 2026-12-13: battery firmware, seek, shuffle and the new screens are written. **Earbuds are mono, final.** Nothing has run on battery yet.
+Last updated 2026-12-13: battery firmware, seek, shuffle, scroll fix, power sleep/menu, button mappings, USB Cancel/"Added music", settings file, and card firmware updates are written. **Earbuds are mono, final.** None of the latest changes or anything on battery power has been tested on the real player yet.
 
 **Deadline: everything done by Thu 2026-12-24.** Day-by-day plan: [GOOGLE-TASKS.md](GOOGLE-TASKS.md).
 
@@ -15,6 +15,7 @@ Last updated 2026-12-13: battery firmware, seek, shuffle and the new screens are
 | Wi-Fi upload, QR codes, USB drive mode, buttons, earbuds build, Mac app (`241abed`) | Flashed 2026-11-20: Wi-Fi AP starts and stops. **The phone could not open the upload page** ("This site can't be reached") |
 | Upload-page fix, on-screen volume, UI redesign, pause during uploads (`9cbfba3`) | Flashed 2026-12-10. The upload page loads on the phone. An actual MP3 upload is still untested |
 | Battery latch, power button, battery % and time left, seek, shuffle, auto-next, 512-song library, Apps tab, deeper purple (2026-12-13) | Host tests pass. See [ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed) for what was checked on the board |
+| Scroll fix (<60 ms touch dropout hold), power sleep/menu, BOOT + external button mappings, USB Cancel/"Added music", earbuds 65% volume (remembered), `/Player/settings.txt` (theme, queue, delete, games), card firmware updates with SHA-256 + rollback (2026-12-13) | **NOT yet tested on the real player** |
 | Mono earbuds build, cap halved for the bridged output (2026-12-13) | Builds and host tests pass. **Never listened to** |
 | Earbud research: the stock speaker output can drive the earbuds in **mono** with no booster or capacitors | Checked against the APA2068 datasheet and the board schematic |
 
@@ -35,7 +36,7 @@ Branch `feature/wifi-usb-upload` is draft PR #1. `main` is still the known-good 
 
 | Item | For | Blocking? |
 | --- | --- | --- |
-| 150 kΩ SMD for R7, in R7's package size (check 0402 vs 0603 first) | Charge current from 2 A down to 1.2 A | Not for first use; first charges are supervised |
+| 150 kΩ SMD for R7, in R7's package size (check 0402 vs 0603 first) | Charge current from 2 A (stock 82 kΩ) down to ~1.2 A (pack max ~1.5 A) | Yes, before connecting the pack and USB-C together |
 | 2× 16–33 Ω through-hole, 1/4 W | Dummy loads for the audio check before the first listen | Nice to have; AC volts at the jack works without them |
 | A Mac to borrow | Building the Mac app | Only for the Mac app |
 | Filament and calipers | Enclosure | Only for the case |
@@ -62,21 +63,25 @@ Speaker wire B -> jack sleeve (isolated from board GND)
 3. **Test a real Wi-Fi upload** with mobile data off and on. Read `http_requests=` in the serial `status` line:
    - `0` while the phone shows an error: the phone isn't talking to the player (mobile data, https, or that phone).
    - More than `0`: a bug on the player's side.
-4. **Test USB drive mode:** copy a song, eject, and check that the player restarts and the COM port comes back.
-5. **Test the battery firmware** (written 2026-12-13, never run on a battery):
-   - On battery only: hold the power button about 1 s, let go, and the player should stay on.
-   - Tap = screen off/on. Hold 1.5 s = power off. Compare the battery % with a multimeter.
-6. **First charge, supervised:** stock R7 charges at 2 A (about 0.67C, unverified for this pack). Keep it out of any case and touch-check every 15 min.
+4. **Test USB drive mode:** check Cancel (closes without a restart), "Added music" (restarts if music was added, or says "No music was added"), and eject on the computer (restarts by itself and brings the COM port back).
+5. **Test the latest firmware and battery operation** (NOT yet tested on the real player):
+   - Scroll the song list (touch dropouts under 60 ms should not break scrolling).
+   - Test `/Player/settings.txt` (theme colours, queue, Delete song, games in Apps) and card firmware updates (`/Player/update.bin` + `update.txt`).
+   - On battery only (after checking polarity): hold `BAT_PWR` to turn on, let go, and the player should stay on.
+   - `BAT_PWR` one click = sleep (turns itself fully off after 8 hours asleep, or at once if the battery is low). Hold 1 s = menu with Sleep, Power off, Restart. After power off, hold it to turn on. Compare the battery % with a multimeter.
+6. **Swap R7 before charging:** the pack's listing gives about 1.5 A maximum, and the board charges at up to 2 A with stock R7 (82 kΩ). Change R7 from 82 kΩ to 150 kΩ (about 1.2 A) **before connecting the pack and USB-C together**. Check plug polarity with a meter first (red on J1 pin 1).
 7. **Earbuds (mono, bridged speaker output).**
-   - Firmware: flash the `earbuds` build first. The speaker build is about 13x (22 dB) louder at full volume and is not safe in ears.
+   - Firmware: flash the `earbuds` build first (starts at 65% volume the first time, then remembers her level). The speaker build is about 13x (22 dB) louder at full volume and is not safe in ears.
    - Wiring: speaker cable wire A → jack tip + ring, wire B → sleeve. The sleeve must not touch board ground.
    - Test: AC volts at the jack first, then earbuds held away from the ears with the knob at its lowest.
-8. **Buttons:** J8 pin 9 (GPIO43) and pin 10 (GPIO44) to GND. There's already 499 Ω on the board for GPIO43, so no extra resistor is needed. Then decide the mapping.
+8. **Buttons (not yet tested on the real player):**
+   - On-board BOOT (GPIO0): click = volume up, double click = next song, hold = volume down.
+   - External to GND: GPIO43 (J8 pin 9) click = volume down, double = previous; GPIO44 (J8 pin 10) click = volume up, double = next. There's already 499 Ω on the board for GPIO43, so no extra resistor is needed.
+   - RESET is wired to the chip's reset pin, so it always restarts the player and can never be a volume button.
 9. **Runtime test:** full charge, then play until the auto-shutoff.
 10. **Enclosure:** measure, CAD in Onshape, print, fit, then check charging temperature inside the case.
 11. **Mac app:** build on a borrowed Mac with `mac-app/build-app.sh`, fix compile errors, test USB and Wi-Fi sending.
 12. **Wrap up:** load songs, take photos, update docs, mark PR #1 ready for review (don't merge).
-13. **Swap R7 to 150 kΩ** whenever it arrives, before the in-case charge test.
 
 ## Risks to plan around
 
@@ -85,5 +90,5 @@ Speaker wire B -> jack sleeve (isolated from board GND)
 | The upload page still won't load | Use the `http_requests` counter (above). Try a different phone and plain `http://` |
 | The COM port disappears after USB mode | Unplug and replug. If it still won't come back, hold BOOT and tap RESET |
 | The amp sounds weak or distorted on battery | It's below its recommended 4.5 V there. Keep the volume lower |
-| The pack gets hot while charging | Stop. Swap R7 for 150 kΩ before charging again |
+| The pack and USB-C are connected before R7 is changed | Don't: stock 82 kΩ charges up to 2 A while the pack max is ~1.5 A. Swap R7 to 150 kΩ (~1.2 A) first |
 | No Mac is available | Phone/Safari upload and USB drive mode still work without the app |

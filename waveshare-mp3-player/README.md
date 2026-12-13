@@ -3,9 +3,12 @@
 **Where the project stands (done / have / need / to do):** [PROJECT-STATUS.md](PROJECT-STATUS.md)
 
 **Feature branch `feature/wifi-usb-upload`:** Wi-Fi upload with QR codes, USB drive
-mode, two physical buttons, an earbuds build, and a Mac companion app. `241abed` boots and
-plays on the board. **2026-12-13:** battery support, seek, shuffle, auto-next, playlists, new
-screens: [ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed).
+mode, physical buttons, an earbuds build, and a Mac companion app. `241abed` boots and
+plays on the board. **2026-12-13:** battery support, seek, shuffle, auto-next, playlists,
+scroll fix, power sleep/menu, button mappings, USB Cancel/"Added music", `/Player/settings.txt`
+(theme, queue, delete, games), and card firmware updates:
+[ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed) and [APP-CONTRACT.md](APP-CONTRACT.md).
+**Not yet tested on the real player:** those latest changes and everything on battery power.
 
 ![New UI, rendered from the firmware's UI code on a PC](docs/ui/overview.png)
 
@@ -53,6 +56,11 @@ before inserting it. Existing songs do not need the exact test-song filename.
 
 The scanner searches through four subdirectory levels and stops at 512 songs.
 Songs can also be added over USB or Wi-Fi, see [ADD-MUSIC.md](ADD-MUSIC.md).
+`/Player/settings.txt` (written by the Mac app) sets theme colours, turns the queue and
+Delete song option on or off (both off by default), and picks which games show in Apps.
+Firmware updates from the card use `/Player/update.bin` and `/Player/update.txt`: SHA-256
+checked, written to a spare slot, and rolled back to the old version if the new one does not
+start. See [APP-CONTRACT.md](APP-CONTRACT.md).
 
 For the original test only, an existing MP3 was placed in internal LittleFS as
 `/test.mp3`. On startup, if that exact file is present, the firmware can copy it
@@ -72,13 +80,20 @@ fallback. SHA-256 of the original MP3:
 | SDMMC CLK / CMD / D0 / D3 | 14 / 17 / 16 / 21 |
 | Audio BCLK / LRCK / data | 48 / 38 / 47 |
 | Battery latch (high = stay on) | 7 |
-| Power button (low = pressed) | 6 |
+| Power button (`BAT_PWR`, low = pressed) | 6 |
 | Battery voltage (divided by 3) | 8 |
+| BOOT button (low = pressed) | 0 |
+| External buttons (J8 pins 9 / 10, to GND) | 43 / 44 |
 
 SDMMC uses one-bit mode with D3 held high. Touch auto-detects CST328/CST3530.
+`RESET` is wired to the chip's reset pin, so it always restarts the player and can never be a
+volume button.
 Earbuds are mono, wired to the bridged speaker output with the jack sleeve isolated from
-board ground. Flash the `earbuds` build first: the speaker build is far too loud for ears. See
-[PROJECT-STATUS.md](PROJECT-STATUS.md).
+board ground. Flash the `earbuds` build first (starts at 65% volume the first time, then
+remembers her level): the speaker build is far too loud for ears.
+Before connecting the battery pack and USB-C together, change R7 from 82 kΩ to 150 kΩ
+(about 1.2 A, under the pack's ~1.5 A max instead of the stock 2 A) and check plug polarity
+with a meter first (red on J1 pin 1). See [PROJECT-STATUS.md](PROJECT-STATUS.md).
 
 ## Rebuild
 
@@ -117,7 +132,8 @@ is retained for reproducing the baseline and is not required by the new adapter.
 Do **not** upload a filesystem image just to play songs already on the card.
 Only to reproduce the original internal-flash test, provide your own exact
 `data/test.mp3`, then use PlatformIO `buildfs` / `uploadfs`. The partition table
-reserves a 3 MB app and a 5 MB LittleFS filesystem; this differs from stock.
+reserves two 3 MB app slots (for card updates with rollback) and a 5 MB LittleFS filesystem;
+this differs from stock.
 
 ## Important display fix
 
