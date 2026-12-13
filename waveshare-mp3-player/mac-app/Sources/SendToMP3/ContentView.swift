@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 enum Page: String, CaseIterable, Identifiable {
     case playlists = "Playlists"
     case songs = "Songs"
+    case flashcards = "Flashcards"
     case player = "Player"
     case updates = "Updates"
     case findMusic = "Find music"
@@ -16,6 +17,7 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .playlists: return "music.note.list"
         case .songs: return "music.note"
+        case .flashcards: return "rectangle.on.rectangle"
         case .player: return "ipod"
         case .updates: return "arrow.down.circle"
         case .findMusic: return "magnifyingglass"
@@ -96,6 +98,7 @@ struct ContentView: View {
         switch page {
         case .playlists: PlaylistsPage(model: model)
         case .songs: SongsPage(model: model)
+        case .flashcards: FlashcardsPage(model: model)
         case .player:
             if let data = model.data {
                 PlayerPage(model: model, data: data)

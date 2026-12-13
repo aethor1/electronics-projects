@@ -38,9 +38,9 @@ struct PlayerPage: View {
                         Toggle("Show the play queue", isOn: $draft.queue)
                         Toggle("Allow deleting songs on the player", isOn: $draft.delete)
                         Divider()
-                        Text("Games").font(.headline)
+                        Text("Apps").font(.headline)
                         if data.info.games.isEmpty {
-                            Text(data.info.version == nil ? "Update the player to manage games." : "This player has no games.")
+                            Text(data.info.version == nil ? "Update the player to manage apps." : "This player has no apps.")
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(visibleGames) { game in

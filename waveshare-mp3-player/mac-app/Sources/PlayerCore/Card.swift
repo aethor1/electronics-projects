@@ -65,6 +65,7 @@ public struct CardSnapshot: Sendable {
     public let settings: Settings
     public let songs: [CardSong]
     public let playlists: [Playlist]
+    public let flashcardDecks: [FlashcardDeck]?
 }
 
 public struct PlayerCard: Equatable, Sendable {
@@ -129,7 +130,8 @@ public struct PlayerCard: Equatable, Sendable {
         let player = try directory(root, "Player")
         let info = try PlayerInfo(text(player, "info.txt"))
         let settings = try Settings(text(player, "settings.txt"))
-        let result = try CardSnapshot(info: info, settings: settings, songs: songs(), playlists: playlists())
+        let result = try CardSnapshot(info: info, settings: settings, songs: songs(), playlists: playlists(),
+                                      flashcardDecks: try? flashcardDecks())
         try check()
         return result
     }
@@ -332,10 +334,14 @@ public struct PlayerCard: Equatable, Sendable {
     }
 
     private func rename(_ source: URL, to target: URL) throws {
-        try check()
-        guard Darwin.rename(source.path, target.path) == 0 else { throw posixError() }
+        try move(source, to: target)
         try syncDirectory(target.deletingLastPathComponent())
         try check()
+    }
+
+    private func move(_ source: URL, to target: URL) throws {
+        try check()
+        guard Darwin.rename(source.path, target.path) == 0 else { throw posixError() }
     }
 
     private func remove(_ url: URL) throws {
@@ -358,4 +364,135 @@ public struct PlayerCard: Equatable, Sendable {
     }
 
     private func posixError() -> Error { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+}
+
+extension PlayerCard {
+    private func deckDirectory(create: Bool = false) throws -> URL {
+        try directory(directory(root, "Player", create: create), "cards", create: create)
+    }
+
+    private func deckFilename(_ name: String) -> String {
+        FATName.part(name, fallback: "Deck", suffix: ".txt", maxBytes: 240 - "/Player/cards/progress/".utf8.count)
+    }
+
+    private func deckFiles(in folder: URL) throws -> [URL] {
+        try entries(folder).filter { file in
+            guard file.pathExtension.lowercased() == "txt" else { return false }
+            return try itemType(file) == mode_t(S_IFREG)
+        }
+    }
+
+    public func flashcardDecks() throws -> [FlashcardDeck] {
+        let folder = try deckDirectory()
+        let decks = try deckFiles(in: folder).map { file in
+            let cards = try? FlashcardCodec.decode(Data(contentsOf: file, options: .mappedIfSafe))
+            return FlashcardDeck(filename: file.lastPathComponent, cards: cards)
+        }
+        try check()
+        return decks
+    }
+
+    public func createDeck(_ name: String, cards: [Flashcard] = []) throws -> String {
+        let data = try FlashcardCodec.encode(cards)
+        let folder = try deckDirectory()
+        guard try deckFiles(in: folder).count < FlashcardCodec.maxDecks else {
+            throw PlayerError.limit("The player can hold up to \(FlashcardCodec.maxDecks) decks.")
+        }
+        let filename = deckFilename(name)
+        let target = try deckDirectory(create: true).appendingPathComponent(filename)
+        try write(data, to: target, replacing: false)
+        return filename
+    }
+
+    public func saveDeck(_ deck: FlashcardDeck, cards: [Flashcard]) throws {
+        let data = try FlashcardCodec.encode(cards)
+        let source = try existingDeck(deck, in: deckDirectory())
+        try write(data, to: source)
+    }
+
+    public func renameDeck(_ deck: FlashcardDeck, to name: String) throws -> String {
+        let folder = try deckDirectory()
+        let source = try existingDeck(deck, in: folder)
+        let filename = deckFilename(name)
+        guard filename != deck.filename else { return filename }
+        let target = folder.appendingPathComponent(filename)
+        try ensureAvailable(target, except: source.lastPathComponent)
+
+        let progress = try directory(folder, "progress")
+        let oldProgress = try progressFile(for: deck, in: progress)
+        let newProgress = progress.appendingPathComponent(filename)
+        try ensureAvailable(newProgress, except: oldProgress?.lastPathComponent)
+        if let oldProgress { try moveDeckFile(oldProgress, to: newProgress) }
+        do {
+            try moveDeckFile(source, to: target)
+        } catch {
+            if let oldProgress {
+                try moveDeckFile(newProgress, to: oldProgress)
+                try syncDirectory(progress)
+            }
+            throw error
+        }
+        if oldProgress != nil { try syncDirectory(progress) }
+        try syncDirectory(folder)
+        try check()
+        return filename
+    }
+
+    public func deleteDeck(_ deck: FlashcardDeck) throws {
+        let folder = try deckDirectory()
+        let source = try existingDeck(deck, in: folder)
+        let progress = try directory(folder, "progress")
+        guard let oldProgress = try progressFile(for: deck, in: progress) else {
+            try remove(source)
+            return
+        }
+        let staged = progress.appendingPathComponent(".partial-\(UUID().uuidString)")
+        try move(oldProgress, to: staged)
+        do {
+            try check()
+            guard unlink(source.path) == 0 else { throw posixError() }
+        } catch {
+            try rename(staged, to: oldProgress)
+            throw error
+        }
+        try syncDirectory(folder)
+        try remove(staged)
+        try check()
+    }
+
+    private func existingDeck(_ deck: FlashcardDeck, in folder: URL) throws -> URL {
+        guard let file = try deckFiles(in: folder).first(where: { $0.lastPathComponent == deck.filename }) else {
+            throw PlayerError.invalid("This deck is no longer on the player.")
+        }
+        return file
+    }
+
+    private func moveDeckFile(_ source: URL, to target: URL) throws {
+        let oldName = source.lastPathComponent
+        let newName = target.lastPathComponent
+        guard oldName != newName else { return }
+        guard FATName.key(oldName) == FATName.key(newName) else {
+            try move(source, to: target)
+            return
+        }
+        let staged = source.deletingLastPathComponent().appendingPathComponent(".partial-\(UUID().uuidString)")
+        try move(source, to: staged)
+        do {
+            try move(staged, to: target)
+        } catch {
+            try rename(staged, to: source)
+            throw error
+        }
+    }
+
+    private func progressFile(for deck: FlashcardDeck, in folder: URL) throws -> URL? {
+        let matches = try entries(folder, includeHidden: true).filter {
+            FATName.key($0.lastPathComponent) == FATName.key(deck.filename)
+        }
+        guard let file = matches.first else { return nil }
+        guard matches.count == 1, try itemType(file) == mode_t(S_IFREG) else {
+            throw PlayerError.invalid("The progress file for this deck could not be read.")
+        }
+        return file
+    }
 }

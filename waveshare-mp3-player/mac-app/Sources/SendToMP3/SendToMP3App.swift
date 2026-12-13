@@ -61,6 +61,7 @@ private enum PageSnapshots {
         if let list = state.playlists.first(where: { $0.id == name }) {
             try player.savePlaylist(list, paths: [imported[0].path, imported[2].path, imported[3].path])
         }
+        _ = try player.createDeck(StarterDeck.name, cards: StarterDeck.cards)
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)

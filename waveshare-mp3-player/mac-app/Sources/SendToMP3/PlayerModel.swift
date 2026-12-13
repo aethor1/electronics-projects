@@ -18,6 +18,8 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var release: MP3Release?
     @Published private(set) var checkedUpdates = false
     @Published var selectedPlaylist: String?
+    @Published var selectedDeck: String?
+    @Published var deckDrafts: [String: [Flashcard]] = [:]
     private let preview: Bool
 
     init(previewCard: PlayerCard? = nil) {
@@ -26,6 +28,7 @@ final class PlayerModel: ObservableObject {
             card = previewCard
             data = try? previewCard.snapshot()
             selectedPlaylist = data?.playlists.first?.id
+            selectedDeck = data?.flashcardDecks?.first?.id
             release = MP3Release(tag_name: "mp3-v1.1.0", draft: false, assets: [])
             checkedUpdates = true
         }
@@ -57,7 +60,11 @@ final class PlayerModel: ObservableObject {
     }
 
     private func setCard(_ found: PlayerCard?) {
-        if card != found { selectedPlaylist = nil }
+        if card != found {
+            selectedPlaylist = nil
+            selectedDeck = nil
+            deckDrafts = [:]
+        }
         card = found
         data = nil
         guard let found else { return }
@@ -74,6 +81,13 @@ final class PlayerModel: ObservableObject {
             selectedPlaylist = data?.playlists.first?.id
             release = MP3Release(tag_name: "mp3-v1.1.0", draft: false, assets: [])
             checkedUpdates = true
+        }
+        if let decks = data?.flashcardDecks {
+            if !decks.contains(where: { $0.id == selectedDeck }) { selectedDeck = decks.first?.id }
+            deckDrafts = deckDrafts.filter { draft in
+                guard let cards = decks.first(where: { $0.id == draft.key })?.cards else { return false }
+                return cards != draft.value
+            }
         }
     }
 
@@ -98,7 +112,8 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    func edit(_ label: String, _ work: @escaping @Sendable (PlayerCard) throws -> (String, String?)) {
+    func edit(_ label: String, selectingDeck: Bool = false,
+              _ work: @escaping @Sendable (PlayerCard) throws -> (String, String?)) {
         guard canEdit, let card, !preview else { return }
         begin(label)
         Task {
@@ -108,7 +123,9 @@ final class PlayerModel: ObservableObject {
                     try work(card)
                 }.value
                 data = try card.snapshot()
-                if let selection { selectedPlaylist = selection }
+                if let selection {
+                    if selectingDeck { selectedDeck = selection } else { selectedPlaylist = selection }
+                }
                 repairSelection()
                 status = message
             } catch {
