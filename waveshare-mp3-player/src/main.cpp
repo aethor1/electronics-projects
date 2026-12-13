@@ -561,7 +561,8 @@ static void createUI() {
     // Same theme call as tools/ui_preview; PlayerUi.cpp styles everything on top of it.
     lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(ui::theme.accent),lv_color_hex(ui::theme.hi),true,&lv_font_montserrat_14));
     static lv_indev_drv_t input; lv_indev_drv_init(&input);
-    input.type=LV_INDEV_TYPE_POINTER; input.read_cb=readTouch; input.scroll_limit=player::kScrollStartPx; touchDevice=lv_indev_drv_register(&input);
+    input.type=LV_INDEV_TYPE_POINTER; input.read_cb=readTouch; input.scroll_limit=player::kScrollStartPx;
+    input.gesture_limit=player::kSwipePx; input.gesture_min_velocity=0; touchDevice=lv_indev_drv_register(&input);
     lv_timer_set_period(input.read_timer,player::kTouchFallbackMs);
     ui::Actions actions{};
     actions.previous=[]{ userStep(-1); };
@@ -1014,6 +1015,15 @@ static void serialCommand(const String &line) {
         if(sscanf(line.c_str(),"tap %d %d",&x,&y)==2) {
             sample.points[0]={int16_t(x),int16_t(y)};
             sample.at=millis(); sample.count=1; xQueueSend(touchQueue,&sample,0);
+            sample.count=0; xQueueSend(touchQueue,&sample,0);
+        }
+    }
+    else if(line.startsWith("swipe ")) {
+        player::TouchSample sample{};
+        int x=0,y=0,to=0;
+        if(sscanf(line.c_str(),"swipe %d %d %d",&x,&y,&to)==3) {
+            sample.points[0]={int16_t(x),int16_t(y)}; sample.at=millis(); sample.count=1; xQueueSend(touchQueue,&sample,0);
+            sample.points[0].x=int16_t(to); xQueueSend(touchQueue,&sample,0);
             sample.count=0; xQueueSend(touchQueue,&sample,0);
         }
     }

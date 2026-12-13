@@ -22,6 +22,7 @@ constexpr uint32_t kTouchHoldMs = 45;
 constexpr uint32_t kTouchPollMs = 5;
 constexpr uint32_t kTouchSilentMs = 15;
 constexpr uint32_t kTouchIdleMs = 25;
+constexpr uint8_t kSwipePx = 40;
 constexpr uint32_t kTouchUiMs = 15;
 constexpr int kScrollStartPx = 7;
 constexpr size_t kMaxAppFiles = 120;

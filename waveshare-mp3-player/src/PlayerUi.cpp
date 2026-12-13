@@ -204,6 +204,7 @@ void createPlayer(lv_obj_t *p, uint8_t volume) {
     lv_obj_set_style_text_line_space(titleLabel, -2, 0);
     artistLabel = oneLine(lcd, "", &lv_font_montserrat_14, kLcdDim, 14, 72, 196);
     seekSlider = lv_slider_create(lcd);
+    lv_obj_clear_flag(seekSlider, LV_OBJ_FLAG_GESTURE_BUBBLE);
     styleSlider(seekSlider, kLcdMid, kLcdInk, 5);
     lv_obj_set_pos(seekSlider, 18, 99);
     lv_obj_set_size(seekSlider, 188, 6);
@@ -226,6 +227,7 @@ void createPlayer(lv_obj_t *p, uint8_t volume) {
 
     text(p, LV_SYMBOL_VOLUME_MID, &lv_font_montserrat_16, kMuted, 12, 221, 24, LV_LABEL_LONG_CLIP);
     volumeSlider = lv_slider_create(p);
+    lv_obj_clear_flag(volumeSlider, LV_OBJ_FLAG_GESTURE_BUBBLE);
     styleSlider(volumeSlider, kPanelHi, kHi, 6);
     lv_obj_set_pos(volumeSlider, 42, 227);
     lv_obj_set_size(volumeSlider, 152, 6);
@@ -433,7 +435,17 @@ void powerEvent(lv_event_t *e) {
 void create(const Actions &actions, bool usbSupported, uint8_t volume) {
     act = actions;
     createChrome();
-    for (auto &p : pages) p = page();
+    for (auto &p : pages) {
+        p = page();
+        lv_obj_clear_flag(p, LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(p, [](lv_event_t *) {
+            const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_get_act());
+            const int next = current + (dir == LV_DIR_LEFT ? 1 : dir == LV_DIR_RIGHT ? -1 : 0);
+            if (next == current || next < 0 || next >= kTabCount) return;
+            lv_indev_wait_release(lv_indev_get_act());
+            showTab(Tab(next));
+        }, LV_EVENT_GESTURE, nullptr);
+    }
     createPlayer(pages[kPlayer], volume);
     createLibrary(pages[kLibrary]);
     createApps(pages[kApps]);

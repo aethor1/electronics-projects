@@ -64,6 +64,12 @@ static void drag(int x, int from, int to, int dropEvery) {
     for (int i = 0; i <= 20; ++i) { finger.y = from + (to - from) * i / 20; run(15, true, dropEvery); }
     run(1500, false);
 }
+static void swipe(int from, int to, int y, int drift = 0, int steps = 10) {
+    finger.x = from; finger.y = y;
+    run(15, true);
+    for (int i = 0; i <= steps; ++i) { finger.x = from + (to - from) * i / steps; finger.y = y + drift * i / steps; run(15, true); }
+    run(500, false);
+}
 static lv_obj_t *scrolled(lv_obj_t *parent) {
     if (lv_obj_get_scroll_y(parent) > 0) return parent;
     for (uint32_t i = 0; i < lv_obj_get_child_cnt(parent); ++i)
@@ -92,10 +98,13 @@ int main(int argc, char **argv) {
     static lv_indev_drv_t input;
     lv_indev_drv_init(&input);
     input.type = LV_INDEV_TYPE_POINTER; input.read_cb = readTouch; input.scroll_limit = player::kScrollStartPx;
+    input.gesture_limit = player::kSwipePx; input.gesture_min_velocity = 0;
     lv_indev_drv_register(&input);
     lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x7C2DF2), lv_color_hex(0xC9A6FF), true, &lv_font_montserrat_14));
 
     ui::Actions actions{};
+    static int plays = 0;
+    actions.playPause = [] { ++plays; };
     static const char *const songs[][2] = {{"505", "Arctic Monkeys"}, {"Chest Pain (I Love)", "Malcolm Todd"},
         {"Good Job Malcolm", "Malcolm Todd"}, {"No Scrubs", "TLC"}, {"The Less I Know The Better", "Tame Impala"},
         {"A very long song title that will not fit on one line", "Some Artist"}};
@@ -146,6 +155,8 @@ int main(int argc, char **argv) {
     expect(opened == 1, "a tap opens one song");
     finger = {60, 110}; run(30, true); finger = {110, 112}; run(30, true); run(300, false);
     expect(opened == 1, "a sideways swipe opens no song");
+    expect(ui::activeTab() == ui::kPlayer, "a sideways swipe on a song changes the tab instead");
+    ui::showTab(ui::kLibrary);
     finger = {100, 200}; run(30, true); finger = {100, 150}; run(20, true); finger = {100, 90}; run(20, true); run(90, false);
     tap(100, 110);
     expect(opened == 1, "touching a gliding list only stops it");
@@ -209,6 +220,31 @@ int main(int argc, char **argv) {
     ui::openNotice("Powered off", "Hold power to turn on");
     shot("h-power-off");
     ui::closeOverlay();
+
+    ui::showTab(ui::kPlayer); opened = 0; plays = 0;
+    swipe(200, 60, 180);
+    expect(ui::activeTab() == ui::kLibrary && !plays, "swiping left from the player opens the song list");
+    swipe(60, 200, 100);
+    expect(ui::activeTab() == ui::kPlayer && !opened, "swiping right goes back to the player");
+    swipe(100, 40, 180);
+    expect(ui::activeTab() == ui::kLibrary && !plays, "a swipe that starts on Play does not press it");
+    ui::showTab(ui::kPlayer);
+    swipe(40, 220, 150);
+    expect(ui::activeTab() == ui::kPlayer, "swiping right on the first tab stays there");
+    for (int y : {256, 244, 268, 136, 126, 146}) swipe(170, 70, y);
+    expect(ui::activeTab() == ui::kPlayer, "dragging the volume or song slider keeps the tab");
+    swipe(120, 95, 180);
+    expect(ui::activeTab() == ui::kPlayer, "a small sideways slip keeps the tab");
+    swipe(210, 50, 190, 60);
+    expect(ui::activeTab() == ui::kLibrary, "a slanted swipe still works");
+    swipe(150, 120, 220, -140);
+    expect(ui::activeTab() == ui::kLibrary, "scrolling the list keeps the tab");
+    for (int i = 0; i < 5; ++i) swipe(210, 50, 150);
+    expect(ui::activeTab() == ui::kInfo, "five swipes stop at the last tab");
+    ui::showTab(ui::kPlayer); ui::openPowerMenu(); run(50, false);
+    swipe(210, 50, 100);
+    expect(ui::activeTab() == ui::kPlayer, "an open menu blocks swipes");
+    ui::closeItemMenu();
 
     printf("lvgl_heap_used after_create=%zu library_172=%zu wifi_overlay=%zu of %u\n",
            afterCreate, fullFolder, withQr, unsigned(LV_MEM_SIZE));
