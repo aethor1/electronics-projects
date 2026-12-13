@@ -33,7 +33,7 @@ void watchHost(uint32_t now) {
 
 bool listening = false;
 
-[[noreturn]] void deepSleep() {
+[[noreturn]] void deepSleep(bool keyWakes) {
     if (listening) detachInterrupt(kKey);
     gpio_reset_pin(kBacklight);
     gpio_set_direction(kBacklight, GPIO_MODE_OUTPUT);
@@ -41,14 +41,19 @@ bool listening = false;
     rtc_gpio_hold_en(kBacklight);
     rtc_gpio_pullup_en(kKey);
     rtc_gpio_pulldown_dis(kKey);
-    esp_sleep_enable_ext0_wakeup(kKey, 0);
+    if (keyWakes) esp_sleep_enable_ext0_wakeup(kKey, 0);
     esp_deep_sleep_start();
     for (;;) delay(1000);
 }
 
-void waitForRelease() {
-    while (digitalRead(kKey) == LOW) delay(10);
+bool waitForRelease() {
+    const uint32_t since = millis();
+    while (digitalRead(kKey) == LOW) {
+        if (millis() - since > player::kPowerStuckMs) return false;
+        delay(10);
+    }
     delay(50);
+    return true;
 }
 
 void IRAM_ATTR keyInterrupt(void *task) {
@@ -108,20 +113,20 @@ bool takeLearned() { return model.takeLearned(); }
 
 void off() {
     if (!listening) { rtc_gpio_deinit(kKey); pinMode(kKey, INPUT_PULLUP); delay(5); }
-    waitForRelease();
+    const bool released = waitForRelease();
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     gpio_set_level(kLatch, 0);
     rtc_gpio_hold_dis(kLatch);
     gpio_set_level(kLatch, 0);
     rtc_gpio_hold_en(kLatch);
     delay(500);
-    deepSleep();
+    deepSleep(released);
 }
 
 void sleep() {
-    waitForRelease();
+    if (!waitForRelease()) off();
     esp_sleep_enable_timer_wakeup(player::kSleepToOffUs);
-    deepSleep();
+    deepSleep(true);
 }
 
 bool sleptTooLong() { return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER; }

@@ -73,6 +73,7 @@ constexpr uint32_t kButtonDebounceMs = 25;
 constexpr uint32_t kButtonDoubleGapMs = 300;
 constexpr uint32_t kButtonLongMs = 700;
 constexpr uint32_t kPowerHoldMs = 1000;
+constexpr uint32_t kPowerStuckMs = 20000;
 constexpr uint64_t kSleepToOffUs = 8ULL * 3600 * 1000000;
 constexpr uint32_t kBatterySampleMs = 2000;
 

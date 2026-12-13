@@ -15,7 +15,9 @@ bool supported();   // false when built without PLAYER_USB_DRIVE
 bool begin(const char **error);
 bool hostAccessed();  // the computer has read the card at least once
 bool ejected();       // the computer sent an eject
+bool connected();
 void end();
+void restorePort();
 // Hands the USB pins back to the USB-Serial/JTAG port (the PHY choice lives in an RTC
 // register that survives a software reset), then restarts the firmware.
 [[noreturn]] void restartPlayer();

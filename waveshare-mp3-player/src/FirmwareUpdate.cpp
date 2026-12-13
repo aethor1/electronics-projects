@@ -68,6 +68,11 @@ void install(Preferences &prefs, void (*progress)(unsigned percent)) {
             delay(1);
         }
         if (!problem && written != info.size) problem = "could not read the update";
+        if (!problem) {
+            prefs.putString(kPendingKey, info.version.c_str());
+            SD_MMC.remove(player::kUpdateFile);
+            if (SD_MMC.exists(player::kUpdateFile)) problem = "could not clear the update file";
+        }
         if (problem) Update.abort();
         else if (!Update.end()) problem = "update was rejected";
     }
@@ -76,10 +81,10 @@ void install(Preferences &prefs, void (*progress)(unsigned percent)) {
     cleanUp();
     Serial.printf("UPDATE %s version=%s\n", problem ? problem : "OK", info.version.c_str());
     if (problem) {
+        prefs.remove(kPendingKey);
         prefs.putString(kResultKey, String("failed:") + problem);
         return;
     }
-    prefs.putString(kPendingKey, info.version.c_str());
     SD_MMC.end();
     delay(200);
     esp_restart();

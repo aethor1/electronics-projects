@@ -4,7 +4,13 @@ namespace games {
 
 Host host;
 
-const App kApps[] = {{"", "", "", nullptr, nullptr}};
-const size_t kAppCount = 0;
+}
+
+extern const games::App kFlapApp, kSnakeApp, kMergeApp;
+
+namespace games {
+
+const App kApps[] = {kFlapApp, kSnakeApp, kMergeApp};
+const size_t kAppCount = sizeof(kApps) / sizeof(kApps[0]);
 
 }

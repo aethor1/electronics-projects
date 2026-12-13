@@ -16,6 +16,7 @@ namespace {
 
 USBMSC msc;
 sdmmc_card_t *card = nullptr;
+SemaphoreHandle_t cardLock = nullptr;
 volatile bool accessed = false, ejectedFlag = false, started = false, exported = false;
 
 // SD_MMC keeps the initialized card in a protected member; a pointer-to-member taken
@@ -24,14 +25,23 @@ struct CardAccess : fs::SDMMCFS {
     static sdmmc_card_t *get(fs::SDMMCFS &fs) { return fs.*(&CardAccess::_card); }
 };
 
+struct Locked {
+    Locked() { xSemaphoreTake(cardLock, portMAX_DELAY); }
+    ~Locked() { xSemaphoreGive(cardLock); }
+};
+
 int32_t onRead(uint32_t lba, uint32_t offset, void *buffer, uint32_t bytes) {
-    if (!card || offset || bytes % 512) return -1;
+    if (offset || bytes % 512) return -1;
+    const Locked locked;
+    if (!card) return -1;
     accessed = true;
     return sdmmc_read_sectors(card, buffer, lba, bytes / 512) == ESP_OK ? int32_t(bytes) : -1;
 }
 
 int32_t onWrite(uint32_t lba, uint32_t offset, uint8_t *buffer, uint32_t bytes) {
-    if (!card || offset || bytes % 512) return -1;
+    if (offset || bytes % 512) return -1;
+    const Locked locked;
+    if (!card) return -1;
     accessed = true;
     return sdmmc_write_sectors(card, buffer, lba, bytes / 512) == ESP_OK ? int32_t(bytes) : -1;
 }
@@ -53,6 +63,11 @@ bool begin(const char **error) {
     const char **err = error ? error : &unused;
     if (exported) return true;
     accessed = ejectedFlag = false;
+    if (!cardLock) cardLock = xSemaphoreCreateMutex();
+    if (!cardLock) {
+        *err = "Not enough memory for USB.";
+        return false;
+    }
 
     // Marker + Music folder through the normal filesystem, closed (synced) before export.
     if (!SD_MMC.exists(player::kMusicFolder)) SD_MMC.mkdir(player::kMusicFolder);
@@ -96,18 +111,22 @@ bool begin(const char **error) {
 
 bool hostAccessed() { return accessed; }
 bool ejected() { return ejectedFlag; }
+bool connected() { return exported && tud_mounted() && !tud_suspended(); }
 
 void end() {
     if (!exported) return;
     msc.mediaPresent(false);
     delay(50);
+    {
+        const Locked locked;
+        card = nullptr;
+    }
     tud_disconnect();
     delay(100);
     exported = false;
-    card = nullptr;
 }
 
-void restartPlayer() {
+void restorePort() {
     if (started) {
         // Same register changes as the core's usb_switch_to_cdc_jtag() (esp32-hal-tinyusb.c).
         periph_module_disable(PERIPH_USB_MODULE);
@@ -116,6 +135,11 @@ void restartPlayer() {
         CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PHY_SEL);
         delay(50);
     }
+}
+
+void restartPlayer() {
+    end();
+    restorePort();
     esp_restart();
 }
 
@@ -131,7 +155,9 @@ bool begin(const char **error) {
 }
 bool hostAccessed() { return false; }
 bool ejected() { return false; }
+bool connected() { return false; }
 void end() {}
+void restorePort() {}
 void restartPlayer() { esp_restart(); }
 }  // namespace usbdrive
 

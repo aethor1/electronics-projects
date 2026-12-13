@@ -207,12 +207,14 @@ static std::vector<Playlist> playlists;
 static int playingPlaylist=-1, openPlaylist=-1;
 static std::vector<uint16_t> queued;
 static ui::Segment segment=ui::kSongs;
-static size_t menuTrack, menuRow;
+static size_t menuTrack=SIZE_MAX, menuRow;
 static uint32_t seenEnds, seenFails, failStreak;
 static bool startedPaused;
 static player::Settings settings;
 static std::vector<size_t> installedApps;
 static const games::App *openGame;
+static String bestKey;
+static uint32_t bestValue;
 static lv_point_t touchedPoints[5];
 static size_t touchedCount;
 static void populateBrowser(bool toTop=false);
@@ -399,13 +401,14 @@ static void deleteTrack(size_t track) {
 }
 static void menuAction(ui::MenuAction action) {
     lastActivity=millis();
-    if(menuTrack>=tracks.size()) return;
+    const size_t track=menuTrack; menuTrack=SIZE_MAX;
+    if(track>=tracks.size()) return;
     using M=ui::MenuAction;
-    if(action==M::Delete) { if(settings.remove) deleteTrack(menuTrack); return; }
+    if(action==M::Delete) { if(settings.remove) deleteTrack(track); return; }
     if(action==M::RemoveFromQueue) { if(menuRow<queued.size()) queued.erase(queued.begin()+menuRow); }
     else if(queued.size()<player::kMaxQueue) {
-        if(action==M::PlayNext) queued.insert(queued.begin(),uint16_t(menuTrack));
-        else queued.push_back(uint16_t(menuTrack));
+        if(action==M::PlayNext) queued.insert(queued.begin(),uint16_t(track));
+        else queued.push_back(uint16_t(track));
     }
     populateBrowser();
 }
@@ -479,6 +482,7 @@ static void refreshBattery();
 static void closeApp() {
     if(!openGame) return;
     openGame->close(); openGame=nullptr;
+    if(bestKey.length()) { prefs.putUInt(bestKey.c_str(),bestValue); bestKey=""; }
     ui::closeAppPage(); lastActivity=millis();
 }
 static void openApp(size_t index) {
@@ -528,7 +532,7 @@ static void applyCardChanges() {
         changed=text==prefs.getString("settings","");
     }
     if(update::waiting()) { update::install(prefs,showUpdateProgress); ui::closeOverlay(); }
-    if(changed) { SD_MMC.end(); esp_restart(); }
+    if(changed) { update::confirm(prefs); SD_MMC.end(); esp_restart(); }
     writePlayerInfo();
 }
 static void openApp(size_t index);
@@ -626,6 +630,7 @@ static void applyScreenPolicy() {
     }
 }
 static void rescanLibrary() {
+    ui::closeItemMenu(); menuTrack=SIZE_MAX;
     const String current=selectedTrack>=0 && selectedTrack<int(tracks.size()) ? tracks[selectedTrack].path : "";
     tracks.clear(); musicScanned=false; scannedEntries=0; scanLimited=false; scanStartedAt=millis();
     if(sdReady) {
@@ -735,6 +740,7 @@ static void startUsb() {
         }
         if(!releaseAudio()) { usbResume.magic=0; ui::setAddHint("Player busy; try USB again."); return; }
     }
+    update::confirm(prefs);
     resumeAfterUsb=usbResume.magic==kUsbResumeMagic;
     usbSignature=cardSignature();
     Serial.setTxTimeoutMs(0);
@@ -763,7 +769,8 @@ static void serviceUsb() {
         else closeUsb();
         return;
     }
-    if(!usbdrive::hostAccessed() && player::sessionExpired(now,transferStartedAt,player::kUploadIdleTimeoutMs)) { closeUsb(); return; }
+    if(usbdrive::connected()) transferStartedAt=now;
+    if(player::sessionExpired(now,transferStartedAt,player::kUploadIdleTimeoutMs)) { closeUsb(); return; }
     if(!usbCancelArmed && int32_t(now-usbNoteUntil)>=0)
         ui::setUsbStatus(usbdrive::hostAccessed() ? "Computer connected. Eject it there when done." :
                                                                    "Waiting for a computer...");
@@ -790,20 +797,23 @@ static void serviceTransfer() {
 }
 
 static void shutDown(const char *title,const char *body,ui::PowerAction action) {
-    if(transfer==Transfer::Usb) return;
+    const bool usb=transfer==Transfer::Usb;
+    if(usb && action!=ui::PowerAction::Off) return;
+    if(usb) usbdrive::end();
     update::confirm(prefs);
     closeApp();
     if(transfer==Transfer::Wifi) stopWifi();
-    const uint32_t elapsed=snapshot().elapsedMs;
-    releaseAudio();
+    const uint32_t elapsed=usb ? usbResume.positionMs : snapshot().elapsedMs;
+    const bool released=releaseAudio();
     if(volumeDirty) { volumeDirty=false; prefs.putUChar(kVolumeKey,volumeLevel); }
     prefs.putUInt("position",elapsed);
     wakeScreen();
     ui::openNotice(title,body); lv_refr_now(nullptr);
     delay(900);
     LCD_SetSleep(true);
-    if(sdReady) SD_MMC.end();
+    if(sdReady && released) SD_MMC.end();
     Serial.println("POWER_DOWN"); Serial.flush();
+    usbdrive::restorePort();
     if(action==ui::PowerAction::Restart) esp_restart();
     if(action==ui::PowerAction::Sleep && !power::battery().low()) power::sleep();
     power::off();
@@ -971,7 +981,7 @@ void setup() {
     settings=player::parseSettings(prefs.getString("settings","").c_str());
     ui::theme=settings.theme;
     games::host.loadBest=[](const char *id)->uint32_t{ return prefs.getUInt((String("g_")+id).c_str(),0); };
-    games::host.saveBest=[](const char *id,uint32_t value){ prefs.putUInt((String("g_")+id).c_str(),value); };
+    games::host.saveBest=[](const char *id,uint32_t value){ bestKey=String("g_")+id; bestValue=value; };
     games::host.touchPoints=[](lv_point_t *out,size_t most)->size_t{
         const size_t count=std::min(most,touchedCount); std::copy(touchedPoints,touchedPoints+count,out); return count;
     };
