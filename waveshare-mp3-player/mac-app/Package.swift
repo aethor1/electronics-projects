@@ -4,11 +4,17 @@ import PackageDescription
 let package = Package(
     name: "SendToMP3",
     platforms: [.macOS(.v13)],
+    products: [
+        .library(name: "PlayerCore", targets: ["PlayerCore"]),
+        .executable(name: "SendToMP3", targets: ["SendToMP3"])
+    ],
     targets: [
+        .target(name: "PlayerCore"),
         .executableTarget(
             name: "SendToMP3",
-            path: "Sources/SendToMP3",
-            linkerSettings: [.linkedFramework("CoreWLAN")]
-        )
+            dependencies: ["PlayerCore"],
+            exclude: ["Downloader.swift", "Tools.swift", "Library.swift", "PlayerConfig.swift", "PlayerLink.swift"]
+        ),
+        .testTarget(name: "PlayerCoreTests", dependencies: ["PlayerCore"])
     ]
 )

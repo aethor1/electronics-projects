@@ -1,25 +1,28 @@
 #!/bin/bash
-# Builds "Send to MP3 Player.app" into ./build. Needs Xcode or the Xcode Command Line Tools.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/Send to MP3 Player.app"
-
-if swift build -c release --arch arm64 --arch x86_64 2>/dev/null; then
-    BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
-else
-    echo "Universal build unavailable (needs full Xcode); building for this Mac only."
-    swift build -c release
-    BIN_DIR="$(swift build -c release --show-bin-path)"
+app="build/Send to MP3 Player.app"
+version="${1:-$(sed -nE 's/^[[:space:]]*constexpr char kFirmwareVersion\[\][[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*;.*/\1/p' ../include/PlayerConfig.h)}"
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Could not read the three-part firmware version." >&2
+    exit 1
 fi
+for arch in arm64 x86_64; do
+    swift build -c release --arch "$arch"
+done
+arm_bin="$(swift build -c release --arch arm64 --show-bin-path)/SendToMP3"
+intel_bin="$(swift build -c release --arch x86_64 --show-bin-path)/SendToMP3"
 
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/SendToMP3" "$APP/Contents/MacOS/SendToMP3"
-cp Info.plist "$APP/Contents/Info.plist"
-
-# Ad-hoc signature: runs on this Mac. On another Mac, right-click > Open the first time
-# (or System Settings > Privacy & Security > Open Anyway).
-codesign --force --sign - "$APP"
-
-echo "Built: $APP"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS"
+lipo -create "$arm_bin" "$intel_bin" -output "$app/Contents/MacOS/SendToMP3"
+chmod +x "$app/Contents/MacOS/SendToMP3"
+lipo "$app/Contents/MacOS/SendToMP3" -verify_arch arm64 x86_64
+cp Info.plist "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+rm -f "build/Send-to-MP3-Player.zip"
+ditto -c -k --keepParent "$app" "build/Send-to-MP3-Player.zip"
