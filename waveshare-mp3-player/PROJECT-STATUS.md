@@ -18,6 +18,8 @@ Last updated 2026-12-13: battery firmware, seek, shuffle, scroll fix, power slee
 | Scroll fix (<60 ms touch dropout hold), power sleep/menu, BOOT + external button mappings, USB Cancel/"Added music", earbuds 65% volume (remembered), earbuds listening (2026-12-13) | **NOT yet tested on the real player** |
 | `/Player/settings.txt`, playlists, song delete, card updates (good, damaged and crashing), USB drive on and off 6 times in a row, all 8 games open and close with music playing (2026-12-13) | Works on the player, USB power |
 | School apps: Flashcards, Geometry, Units, Moles, Atoms. A 3-card round saved its progress to the card; 65 opens with music playing (2026-12-13) | Works on the player with simulated taps, USB power. Making decks in the Mac app is tested on GitHub only |
+| Moles with one problem screen (Given, unit, of, Find) and the work drawn with crossed-out units. 52 app opens while a song kept exact time at 160 MHz (2026-12-13) | Works on the player with simulated taps, USB power |
+| Power on `BAT_PWR`, two outside volume/skip buttons, sleep after 10 idle minutes, "Sleeping" screen, earbuds build at 160 MHz (2026-12-13) | Host tests pass. **Buttons and sleep NOT yet tested on the real player** |
 | Mac app: compiles, unit tests pass, pages render on GitHub's Macs (2026-12-13) | **Never run with the player** |
 | Mono earbuds build, cap halved for the bridged output (2026-12-13) | Builds and host tests pass. **Never listened to** |
 | Earbud research: the stock speaker output can drive the earbuds in **mono** with no booster or capacitors | Checked against the APA2068 datasheet and the board schematic |
@@ -71,18 +73,20 @@ Speaker wire B -> jack sleeve (isolated from board GND)
    - Scroll the song list (touch dropouts under 60 ms should not break scrolling).
    - Test `/Player/settings.txt` (theme colours, queue, Delete song, games in Apps) and card firmware updates (`/Player/update.bin` + `update.txt`).
    - On battery only (after checking polarity): hold `BAT_PWR` to turn on, let go, and the player should stay on.
-   - `BAT_PWR` one click = sleep (turns itself fully off after 8 hours asleep, or at once if the battery is low). Hold 1 s = menu with Sleep, Power off, Restart. After power off, hold it to turn on. Compare the battery % with a multimeter.
+   - Power button (`BAT_PWR`): one click = sleep (fully off by itself after 8 hours, or at once if the battery is low); hold 1 s = menu with Sleep, Power off, Restart; click while asleep = wake; hold to turn on from fully off. Paused and untouched for 10 minutes = sleeps by itself (not while a computer is connected). Compare the battery % with a multimeter.
 6. **Swap R7 before charging:** the cell's spec sheet (LP103665, 3000 mAh, 4.2 V full, 3.0 V empty) allows charging at 1C = 3 A, so the stock 2 A is fine for the cell. The weak points are the 1.25 mm plug ([JST GH is rated 1.0 A](https://www.mouser.com/datasheet/2/564/eGH-3476810.pdf); this plug's exact make is unknown), the seller's note of about 1.5 A operating current, and the board's 1.9 A coil. Change R7 from 82 kΩ to 150 kΩ (about 1.2 A) **before connecting the pack and USB-C together**. Check plug polarity with a meter first (red on J1 pin 1).
 7. **Earbuds (mono, bridged speaker output).**
    - Firmware: flash the `earbuds` build first (starts at 65% volume the first time, then remembers her level). The speaker build is about 13x (22 dB) louder at full volume and is not safe in ears.
    - Wiring: speaker cable wire A → jack tip + ring, wire B → sleeve. The sleeve must not touch board ground.
    - Test: AC volts at the jack first, then earbuds held away from the ears with the knob at its lowest.
 8. **Buttons (not yet tested on the real player):**
-   - On-board BOOT (GPIO0): click = volume up, double click = next song, hold = volume down.
-   - External to GND: GPIO43 (J8 pin 9) click = volume down, double = previous; GPIO44 (J8 pin 10) click = volume up, double = next. There's already 499 Ω on the board for GPIO43, so no extra resistor is needed.
+   - On-board `BAT_PWR` (GPIO6) is the power button: click = sleep / wake, hold 1 s = power menu, hold to turn on from fully off.
+   - Outside button 1, GPIO44 (RXD, J8 pin 10) to GND: click = volume up, double click = next song, hold = keeps going up.
+   - Outside button 2, GPIO43 (TXD, J8 pin 9) to GND: click = volume down, double click = previous song, hold = keeps going down. There is already 499 Ω on the board for GPIO43, so no extra resistor is needed.
+   - On-board `BOOT` (GPIO0): click = volume up, double click = next song, hold = keeps going down. Inside the case, so not reachable.
    - RESET is wired to the chip's reset pin, so it always restarts the player and can never be a volume button.
 9. **Runtime test:** full charge, then play until the auto-shutoff.
-10. **Enclosure:** measure, CAD in Onshape, print, fit, then check charging temperature inside the case.
+10. **Enclosure:** outside access to `BAT_PWR` and the two outside buttons only (BOOT, RESET and the volume knob stay inside, so set the knob first), plus the screen and the jack. A USB-C opening is needed to charge and to add music by cable. Measure, CAD in Onshape, print, fit, then check charging temperature inside the case.
 11. **Mac app:** build on a borrowed Mac with `mac-app/build-app.sh`, fix compile errors, test USB and Wi-Fi sending.
 12. **Wrap up:** load songs, take photos, update docs, mark PR #1 ready for review (don't merge).
 

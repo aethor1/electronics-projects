@@ -14,8 +14,7 @@ constexpr uint8_t kBatteryAdc = 8;
 constexpr float kAdcScale = 3.0f / 0.990476f;
 
 player::BatteryModel model;
-player::ButtonGesture key({player::kButtonDebounceMs, player::kButtonDoubleGapMs, player::kPowerHoldMs}, true);
-bool keyArmed = false;
+player::ButtonGesture key({player::kButtonDebounceMs, player::kButtonDoubleGapMs, player::kPowerHoldMs}, true, false);
 uint32_t sampledAt = 0, hostSeenAt = 0, lastSof = 0;
 bool hostSeen = false;
 
@@ -92,12 +91,9 @@ Event poll() {
     const uint32_t now = millis();
     watchHost(now);
     const bool pressed = digitalRead(kKey) == LOW;
-    if (!keyArmed) keyArmed = !pressed;
-    else {
-        const player::ButtonEvent event = key.update(pressed, now);
-        if (event == player::ButtonEvent::Long) return Event::Hold;
-        if (event == player::ButtonEvent::Single) return Event::Click;
-    }
+    const player::ButtonEvent event = key.update(pressed, now);
+    if (event == player::ButtonEvent::Long) return Event::Hold;
+    if (event == player::ButtonEvent::Single) return Event::Click;
     if (now - sampledAt >= player::kBatterySampleMs) {
         sampledAt = now;
         model.update(now, readMillivolts(), hostSeen);
@@ -106,7 +102,7 @@ Event poll() {
     return Event::None;
 }
 
-bool pending() { return keyArmed && key.pending(); }
+bool pending() { return key.pending(); }
 bool usbHost() { return hostSeen; }
 const player::BatteryModel &battery() { return model; }
 bool takeLearned() { return model.takeLearned(); }

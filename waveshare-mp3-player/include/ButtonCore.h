@@ -1,5 +1,4 @@
 #pragma once
-// Host-testable click detector for one active-low push button.
 #include <stdint.h>
 
 namespace player {
@@ -8,20 +7,26 @@ enum class ButtonEvent : uint8_t { None, Single, Double, Long };
 
 struct ButtonTiming {
     uint32_t debounceMs;
-    uint32_t doubleGapMs;  // max release->press gap that still counts as a double click
-    uint32_t longMs;       // hold this long for a long press
+    uint32_t doubleGapMs;
+    uint32_t longMs;
+    uint32_t repeatMs = 0;
 };
 
-// Feed it the debounced-or-not raw level as often as you like (>= every ~10 ms while
-// pending() is true). Single clicks are reported only after the double-click window
-// closes, so a button with no double/long mapping can use reportSingleImmediately.
 class ButtonGesture {
 public:
-    explicit ButtonGesture(ButtonTiming timing, bool reportSingleImmediately = false)
-        : t_(timing), immediate_(reportSingleImmediately) {}
+    explicit ButtonGesture(ButtonTiming timing, bool reportSingleImmediately = false, bool startArmed = true)
+        : t_(timing), immediate_(reportSingleImmediately), armed_(startArmed) {}
 
     ButtonEvent update(bool pressedRaw, uint32_t now) {
-        // Debounce: accept a level only after it is stable for debounceMs.
+        if (!armed_) {
+            if (!pressedRaw) {
+                armed_ = true;
+                raw_ = false;
+                stable_ = false;
+                rawSince_ = now;
+            }
+            return ButtonEvent::None;
+        }
         if (pressedRaw != raw_) { raw_ = pressedRaw; rawSince_ = now; }
         if (raw_ != stable_ && uint32_t(now - rawSince_) >= t_.debounceMs) {
             stable_ = raw_;
@@ -29,7 +34,12 @@ public:
         }
         if (stable_ && !longFired_ && uint32_t(now - pressedAt_) >= t_.longMs) {
             longFired_ = true;
+            lastRepeatAt_ = now;
             clicks_ = 0;
+            return ButtonEvent::Long;
+        }
+        if (stable_ && longFired_ && t_.repeatMs > 0 && uint32_t(now - lastRepeatAt_) >= t_.repeatMs) {
+            lastRepeatAt_ = now;
             return ButtonEvent::Long;
         }
         if (!stable_ && clicks_ == 1 && uint32_t(now - releasedAt_) > t_.doubleGapMs) {
@@ -39,8 +49,8 @@ public:
         return ButtonEvent::None;
     }
 
-    // True while a decision is still waiting on time passing.
-    bool pending() const { return raw_ != stable_ || stable_ || clicks_ != 0; }
+    bool pending() const { return armed_ && (raw_ != stable_ || stable_ || clicks_ != 0); }
+    bool armed() const { return armed_; }
 
 private:
     ButtonEvent onPress(uint32_t now) {
@@ -58,9 +68,16 @@ private:
 
     ButtonTiming t_;
     bool immediate_;
+    bool armed_;
     bool raw_ = false, stable_ = false, longFired_ = false;
-    uint32_t rawSince_ = 0, pressedAt_ = 0, releasedAt_ = 0;
+    uint32_t rawSince_ = 0, pressedAt_ = 0, releasedAt_ = 0, lastRepeatAt_ = 0;
     uint8_t clicks_ = 0;
 };
 
-}  // namespace player
+inline bool shouldIdleSleep(uint32_t now, uint32_t idleSince, uint32_t timeoutMs,
+                            bool playing, bool transferActive, bool usbHost) {
+    if (playing || transferActive || usbHost) return false;
+    return uint32_t(now - idleSince) >= timeoutMs;
+}
+
+}

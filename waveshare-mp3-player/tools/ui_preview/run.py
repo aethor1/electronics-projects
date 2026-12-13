@@ -45,6 +45,9 @@ def compile_c(source):
 with ThreadPoolExecutor() as pool:
     lib = list(pool.map(compile_c, sorted((lvgl / 'src').rglob('*.c'))))
 binary = build / 'preview'
+fonts = objects / 'school_fonts.o'
+subprocess.run(['gcc', '-c', '-w', *flags, str(root / 'src/school/Fonts.c'), '-o', str(fonts)], check=True)
+lib.append(fonts)
 listing = build / 'objects.rsp'
 listing.write_text('\n'.join(f'"{path.as_posix()}"' for path in lib), encoding='utf-8')
 subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', *flags, str(here / 'preview.cpp'),

@@ -165,7 +165,7 @@ static void start(int argc, char **argv) {
     lv_obj_set_style_bg_color(scr, lv_color_hex(ui::theme.body), 0);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     school::text(scr, 14, 4, 20, LV_SYMBOL_LEFT, &lv_font_montserrat_16, school::Ink::High);
-    headerLabel = school::text(scr, 50, 4, 180, "", &lv_font_montserrat_16, school::Ink::High);
+    headerLabel = school::text(scr, 50, 4, 184, "", &school_font_16, school::Ink::High);
     school::panel(scr, 0, 25, 240, 1, ui::theme.line);
     games::host.setTitle = [](const char *title) { lv_label_set_text(headerLabel, title); };
     games::host.random = []() -> uint32_t { static uint32_t s = 0x13572468u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; };

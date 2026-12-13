@@ -4,10 +4,10 @@
 
 | Area | Now |
 | --- | --- |
-| Power | GPIO7 is driven high first thing at boot, so the board stays on after `BAT_PWR` is released. One click = sleep (turns itself fully off after 8 hours asleep, or at once if the battery is low); hold 1 s = menu with Sleep, Power off, Restart. After power off, hold it to turn on |
+| Power | GPIO7 is driven high first thing at boot, so the board stays on after `BAT_PWR` is released. `BAT_PWR` (GPIO6): one click = sleep (turns fully off after 8 hours asleep, or at once if the battery is low); hold 1 s = menu with Sleep, Power off, Restart; click while asleep = wake; hold to turn on from fully off. Auto-sleep: after 10 minutes with no music playing, no Wi-Fi/USB transfer, no computer connected, and no touch or button press, sleeps silently (or powers off if battery is low) |
 | Battery | GPIO8 voltage gives %, time left and time to full on the Info tab. Starts from guesses (120 mA playing, 1.2 A charging) and learns the real numbers. Shuts down after 15 s under 3.30 V |
 | Touch / scroll | Song list scrolls properly: touch reports that drop out for under 60 ms no longer count as letting go |
-| Buttons | BOOT: click = volume up, double click = next song, hold = volume down. External to GND: GPIO43 (J8 pin 9) click = volume down, double = previous; GPIO44 (J8 pin 10) click = volume up, double = next. RESET is wired to the chip's reset pin, so it always restarts and can never be a volume button |
+| Buttons | `BAT_PWR` (GPIO6): click = sleep / wake from sleep, hold 1 s = power menu, hold to turn on from off. Outside buttons to GND (internal pull-ups): GPIO44 (RXD, J8 pin 10) click = volume up, double click = next song, hold = volume up repeating; GPIO43 (TXD, J8 pin 9) click = volume down, double click = previous song, hold = volume down repeating. On-board `BOOT` (GPIO0): click = volume up, double click = next song, hold = volume down repeating. Any button held during boot does nothing until released once. RESET is wired to the chip's reset pin, so it always restarts and can never be a volume button |
 | Seek | Drag the bar on Now Playing. Lengths come from each song's Xing header |
 | Playing | Next song starts by itself. Shuffle is saved. A song that fails to open is skipped, 3 in a row at most |
 | Library | Up to 512 songs (was 128), title + artist rows. The artist is the folder name, or the part before " - " |
@@ -131,25 +131,28 @@ Add → USB drive ─► audio closes its file ─► card exported as "Addy MP3
 
 ## Physical buttons
 
-On-board **BOOT** (GPIO0) and two external buttons to GND: **GPIO43 (J8 pin 9)** and
-**GPIO44 (J8 pin 10)**, internal pull-ups. GPIO43/44 are UART0 TX/RX: the boot ROM prints
-on GPIO43, so use a ~1 kΩ series resistor if there isn't already one on the board.
+On-board **BAT_PWR** (GPIO6) and **BOOT** (GPIO0), plus two outside buttons to GND:
+**GPIO43 (TXD, J8 pin 9)** and **GPIO44 (RXD, J8 pin 10)**, internal pull-ups. GPIO43/44 are
+UART0 TX/RX. The boot ROM prints on GPIO43, but the board already has 499 Ω in series, so no
+extra resistor is needed.
 The on-board **RESET** button is wired to the chip's reset pin, so it always restarts the
 player and can never be a volume button.
 
 Current mapping in `include/PlayerConfig.h` (not yet tested on the real player):
 
-| | Single | Double | Hold (0.7 s) |
+| | Single | Double | Hold |
 | --- | --- | --- | --- |
-| BOOT (GPIO0) | Volume up | Next | Volume down (repeats) |
-| Button A (GPIO43, J8 pin 9) | Volume down | Previous | — |
-| Button B (GPIO44, J8 pin 10) | Volume up | Next | — |
+| BAT_PWR (GPIO6) | Sleep / wake from sleep | — | Power menu (1 s); turn on from off |
+| Outside TXD (GPIO43, J8 pin 9) | Volume down | Previous | Volume down repeating (0.7 s, then 0.2 s) |
+| Outside RXD (GPIO44, J8 pin 10) | Volume up | Next | Volume up repeating (0.7 s, then 0.2 s) |
+| BOOT (GPIO0) | Volume up | Next | Volume down repeating (0.7 s, then 0.2 s) |
 
 Actions available: `PlayPause`, `Next`, `Previous`, `Restart`, `WakeScreen`, `VolumeUp`,
 `VolumeDown` (±5), `None`.
 A button with no double/long action reacts on release; otherwise a single click waits
-out the 300 ms double-click window. Media buttons work with the screen off and don't
-wake it. Debounce 25 ms. Ignored while Wi-Fi/USB mode is open.
+out the 300 ms double-click window. Any button held during boot is ignored until released
+once. Media buttons work with the screen off and don't wake it. Debounce 25 ms. Ignored
+while Wi-Fi/USB mode is open.
 
 ## Earbuds build
 

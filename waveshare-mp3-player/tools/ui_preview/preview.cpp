@@ -204,6 +204,12 @@ int main(int argc, char **argv) {
     expect(cancelled == 1 && added == 1, "Cancel and Added music are separate buttons");
     ui::closeOverlay();
 
+    ui::openNotice("Sleeping", "Press power to wake", "72%", "No Scrubs");
+    shot("g-sleep");
+    ui::openNotice("Powered off", "Hold power to turn on");
+    shot("h-power-off");
+    ui::closeOverlay();
+
     printf("lvgl_heap_used after_create=%zu library_172=%zu wifi_overlay=%zu of %u\n",
            afterCreate, fullFolder, withQr, unsigned(LV_MEM_SIZE));
     return 0;

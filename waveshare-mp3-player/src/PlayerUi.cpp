@@ -4,6 +4,8 @@
 #include "BatteryCore.h"
 #include "TransferCore.h"
 
+extern "C" { extern const lv_font_t school_font_16; }
+
 namespace ui {
 
 Theme theme;
@@ -600,7 +602,7 @@ lv_obj_t *openAppPage(const char *name) {
     lv_obj_t *back = button(appPage, 0, 0, 44, kHeaderH - 1, kBody, kPanelHi, 0, [](lv_event_t *) { if (act.closeApp) act.closeApp(); });
     lv_obj_set_ext_click_area(back, 6);
     centeredText(back, LV_SYMBOL_LEFT, &lv_font_montserrat_16, kHi);
-    appTitle = oneLine(appPage, name, &lv_font_montserrat_16, kHi, 50, 4, 184);
+    appTitle = oneLine(appPage, name, &school_font_16, kHi, 50, 4, 184);
     box(appPage, 0, kHeaderH - 1, kW, 1, kLine, 0);
     return box(appPage, 0, kHeaderH, kW, kH - kHeaderH, kBody, 0);
 }
@@ -699,12 +701,32 @@ void openUsb() {
 }
 void setUsbStatus(const char *t) { if (usbStatus) setText(usbStatus, t); }
 
-void openNotice(const char *title, const char *body) {
+void openNotice(const char *title, const char *body, const char *detail, const char *sub) {
     closeItemMenu();
     openOverlay("");
-    lv_obj_t *t = text(overlay, title, &lv_font_montserrat_28, kInk, 10, 120, 220);
+    const bool hasDetail = detail && detail[0];
+    const bool hasSub = sub && sub[0];
+    if (!hasDetail && !hasSub) {
+        lv_obj_t *t = text(overlay, title, &lv_font_montserrat_28, kInk, 10, 118, 220);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+        t = text(overlay, body, &lv_font_montserrat_14, kMuted, 20, 162, 200);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+        return;
+    }
+    lv_obj_t *t = text(overlay, title, &lv_font_montserrat_28, kInk, 10, 78, 220);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
-    t = text(overlay, body, &lv_font_montserrat_14, kMuted, 20, 164, 200);
+    int y = 122;
+    if (hasDetail) {
+        t = text(overlay, detail, &lv_font_montserrat_20, kHi, 20, y, 200);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+        y += 36;
+    }
+    if (hasSub) {
+        t = text(overlay, sub, &lv_font_montserrat_14, kInk, 18, y, 204, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(t, 38);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    t = text(overlay, body, &lv_font_montserrat_14, kMuted, 20, 236, 200);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
 }
 

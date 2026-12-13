@@ -89,8 +89,8 @@ fallback. SHA-256 of the original MP3:
 | Battery latch (high = stay on) | 7 |
 | Power button (`BAT_PWR`, low = pressed) | 6 |
 | Battery voltage (divided by 3) | 8 |
-| BOOT button (low = pressed) | 0 |
-| External buttons (J8 pins 9 / 10, to GND) | 43 / 44 |
+| On-board `BOOT` button (low = pressed) | 0 |
+| Outside volume/skip buttons (TXD / RXD, J8 pins 9 / 10, to GND) | 43 / 44 |
 
 SDMMC uses one-bit mode with D3 held high. Touch auto-detects CST328/CST3530.
 `RESET` is wired to the chip's reset pin, so it always restarts the player and can never be a

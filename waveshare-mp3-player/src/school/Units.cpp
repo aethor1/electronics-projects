@@ -1,5 +1,6 @@
 #include "Kit.h"
 #include "UnitsCore.h"
+#include "WorkView.h"
 #include <string.h>
 
 namespace {
@@ -175,30 +176,13 @@ void showOptions(Page which) {
     }
 }
 
-void fraction(lv_obj_t *p, int &y, const string &top, const string &bottom) {
-    text(p, 13, y + 8, 20, "×", &school_font_16, Ink::High);
-    text(p, 38, y, 186, top.c_str(), &school_font_14, Ink::Normal, LV_TEXT_ALIGN_CENTER);
-    panel(p, 39, y + 18, 185, 1, ui::theme.hi);
-    text(p, 38, y + 22, 186, bottom.c_str(), &school_font_14, Ink::Normal, LV_TEXT_ALIGN_CENTER);
-    y += 49;
-}
-
 void showWork() {
-    auto *p = openPage(Page::Work, true);
-    text(p, 9, 8, 222, "Conversion work", &school_font_16, Ink::High);
-    auto *first = text(p, 9, 31, 222, (displayNumber(input) + " " + sideLabel(false)).c_str());
-    lv_obj_update_layout(first);
-    int y = 41 + lv_obj_get_height(first);
-    if (!type) {
-        const int shift = answer.shift;
-        const string direction = shift == 0 ? "The decimal stays in place" :
-                                 "Move the decimal " + std::to_string(std::abs(shift)) + (shift > 0 ? " right" : " left");
-        text(p, 9, y, 222, direction.c_str(), &school_font_12, Ink::Muted);
-        y += 25;
-        for (const auto &s : prefixSteps(from(), to(), prefixUnit, targetUnit))
-            fraction(p, y, displayNumber(powerText(s.numerator)) + " " + prefixLabel(s.np, s.nu),
-                     displayNumber(powerText(s.denominator)) + " " + prefixLabel(s.dp, s.du));
-    } else if (type == temperature) {
+    if (type == temperature) {
+        auto *p = openPage(Page::Work, true);
+        text(p, 9, 8, 222, "Conversion work", &school_font_16, Ink::High);
+        auto *first = text(p, 9, 31, 222, (displayNumber(input) + " " + sideLabel(false)).c_str());
+        lv_obj_update_layout(first);
+        int y = 41 + lv_obj_get_height(first);
         std::vector<TempStep> work;
         convert(input, type, from(), to(), &work);
         if (from() != to()) {
@@ -212,13 +196,64 @@ void showWork() {
             text(p, 9, y, 222, ("Keeps " + pretty(s.note)).c_str(), &school_font_12, Ink::Muted);
             y += 24;
         }
-    } else {
-        for (const auto &s : chain(type, from(), to()))
-            fraction(p, y, displayNumber(s.numerator) + " " + unitLabel(s.from),
-                     displayNumber(s.denominator) + " " + unitLabel(s.to));
+        text(p, 9, y + 4, 222, ("= " + displayNumber(best(answer.value)) + " " + sideLabel(true)).c_str(),
+             &school_font_16, Ink::High);
+        return;
     }
-    text(p, 9, y + 4, 222, ("= " + displayNumber(best(answer.value)) + " " + sideLabel(true)).c_str(),
-         &school_font_16, Ink::High);
+
+    auto *p = openPage(Page::Work, false);
+    text(p, 9, 8, 222, "Conversion work", &school_font_16, Ink::High);
+    int y = 34;
+    WorkSpec spec;
+    if (!type) {
+        const int shift = answer.shift;
+        const string direction = shift == 0 ? "The decimal stays in place" :
+                                 "Move the decimal " + std::to_string(std::abs(shift)) + (shift > 0 ? " right" : " left");
+        text(p, 9, 30, 222, direction.c_str(), &school_font_12, Ink::Muted);
+        y = 50;
+        const auto steps = prefixSteps(from(), to(), prefixUnit, targetUnit);
+        spec.given = {displayNumber(input), sideLabel(false), !steps.empty()};
+        for (size_t i = 0; i < steps.size(); ++i) {
+            const auto &s = steps[i];
+            spec.factors.push_back({
+                {displayNumber(powerText(s.numerator)), prefixLabel(s.np, s.nu), i + 1 < steps.size()},
+                {displayNumber(powerText(s.denominator)), prefixLabel(s.dp, s.du), true}
+            });
+        }
+    } else {
+        const auto steps = chain(type, from(), to());
+        spec.given = {displayNumber(input), sideLabel(false), !steps.empty()};
+        for (size_t i = 0; i < steps.size(); ++i) {
+            const auto &s = steps[i];
+            spec.factors.push_back({
+                {displayNumber(s.numerator), unitLabel(s.from), i + 1 < steps.size()},
+                {displayNumber(s.denominator), unitLabel(s.to), true}
+            });
+        }
+    }
+    spec.answer = {displayNumber(best(answer.value)), sideLabel(true), false};
+    lv_obj_t *wv = workView(p, 8, y, 224, spec);
+    y += lv_obj_get_height(wv) + 8;
+    panel(p, 8, y, 224, 1, ui::theme.line);
+    y += 7;
+    lv_obj_t *ansBox = panel(p, 8, y, 224, 36, ui::theme.panel, 8);
+    lv_obj_set_style_border_width(ansBox, 1, 0);
+    lv_obj_set_style_border_color(ansBox, lv_color_hex(ui::theme.accent), 0);
+    lv_obj_t *ansLbl = text(ansBox, 9, 7, 206, ("= " + displayNumber(best(answer.value)) + " " + sideLabel(true)).c_str(),
+                            &school_font_16, Ink::High);
+    lv_obj_update_layout(ansLbl);
+    const int boxH = lv_obj_get_height(ansLbl) + 14;
+    lv_obj_set_height(ansBox, boxH);
+    const int bottom = y + boxH + 8;
+    if (bottom > kHeight) {
+        panel(p, 0, bottom, 1, 6, ui::theme.body);
+        lv_obj_add_flag(p, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scroll_dir(p, LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(p, LV_SCROLLBAR_MODE_ACTIVE);
+        lv_obj_set_style_width(p, 4, LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_color(p, lv_color_hex(ui::theme.hi), LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_opa(p, LV_OPA_60, LV_PART_SCROLLBAR);
+    }
 }
 
 void open(lv_obj_t *p) {

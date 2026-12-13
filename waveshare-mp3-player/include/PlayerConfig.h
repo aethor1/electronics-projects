@@ -60,19 +60,18 @@ constexpr uint8_t kVolumeStep = 5;  // per VolumeUp/VolumeDown button press
 static_assert(kMaxGainQ12 <= kUnityGainQ12, "no digital boost above unity");
 static_assert(!PLAYER_EARBUDS || kMaxGainQ12 <= 160, "earbud gain above the safety cap");
 
-// ---- Physical buttons (J8 pin 9 = GPIO43, pin 10 = GPIO44; to GND, internal pull-up) ----
-// These are UART0 TX/RX. The ROM bootloader prints on GPIO43 at reset, so wire the
-// button through a ~1 k series resistor. Set a pin to -1 to disable that button.
 constexpr int kButtonAPin = 43;
 constexpr int kButtonBPin = 44;
 constexpr int kButtonBootPin = 0;
 enum class ButtonAction : uint8_t { None, PlayPause, Next, Previous, Restart, WakeScreen, VolumeUp, VolumeDown };
 constexpr ButtonAction kButtonASingle = ButtonAction::VolumeDown;
 constexpr ButtonAction kButtonADouble = ButtonAction::Previous;
-constexpr ButtonAction kButtonALong = ButtonAction::None;
+constexpr ButtonAction kButtonALong = ButtonAction::VolumeDown;
 constexpr ButtonAction kButtonBSingle = ButtonAction::VolumeUp;
 constexpr ButtonAction kButtonBDouble = ButtonAction::Next;
-constexpr ButtonAction kButtonBLong = ButtonAction::None;
+constexpr ButtonAction kButtonBLong = ButtonAction::VolumeUp;
+constexpr ButtonAction kButtonBootSingle = ButtonAction::VolumeUp;
+constexpr ButtonAction kButtonBootDouble = ButtonAction::Next;
 constexpr ButtonAction kButtonBootHold = ButtonAction::VolumeDown;
 constexpr uint32_t kButtonRepeatMs = 200;
 constexpr uint32_t kButtonDebounceMs = 25;
@@ -81,6 +80,7 @@ constexpr uint32_t kButtonLongMs = 700;
 constexpr uint32_t kPowerHoldMs = 1000;
 constexpr uint32_t kPowerStuckMs = 20000;
 constexpr uint64_t kSleepToOffUs = 8ULL * 3600 * 1000000;
+constexpr uint32_t kIdleSleepMs = 10UL * 60UL * 1000UL;
 constexpr uint32_t kBatterySampleMs = 2000;
 
 // ---- Add music over Wi-Fi --------------------------------------------------------

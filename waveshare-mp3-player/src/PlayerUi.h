@@ -94,7 +94,7 @@ void stationJoined();
 void setWifiStatus(const char *line, const char *corner);
 void openUsb();
 void setUsbStatus(const char *text);
-void openNotice(const char *title, const char *body);
+void openNotice(const char *title, const char *body, const char *detail = nullptr, const char *sub = nullptr);
 void closeOverlay();
 
 }

@@ -252,6 +252,31 @@ static void testButtons() {
       check(e.size()==2 && e[0]==ButtonEvent::Single && e[1]==ButtonEvent::Single,"immediate-single mode"); }
     { ButtonGesture b(t); auto e=run(b,{{100,true},{180,false},{800,true},{880,false}},2000);
       check(e.size()==2 && e[0]==ButtonEvent::Single && e[1]==ButtonEvent::Single,"slow clicks are two singles"); }
+    { const ButtonTiming rep{25,300,700,200};
+      ButtonGesture b(rep);
+      auto e=run(b,{{100,true},{1300,false}},2000);
+      check(e.size()==3 && e[0]==ButtonEvent::Long && e[1]==ButtonEvent::Long && e[2]==ButtonEvent::Long,"hold repeats at repeatMs and release emits no single"); }
+    { const ButtonTiming rep{25,300,700,200};
+      ButtonGesture b(rep,false,false);
+      check(!b.armed() && !b.pending(),"unarmed button does not keep loop busy");
+      auto e=run(b,{{0,true},{1500,false},{1505,true},{1510,false},{1600,true},{1680,false}},2500);
+      check(b.armed() && e.size()==1 && e[0]==ButtonEvent::Single,"held during boot is ignored until released, bounce ignored, next click works"); }
+    { const ButtonTiming pwr{25,300,1000};
+      ButtonGesture b(pwr,true,false);
+      auto e=run(b,{{0,true},{1200,false},{1400,true},{1500,false}},2000);
+      check(e.size()==1 && e[0]==ButtonEvent::Single,"power button held during boot does not sleep until released and pressed again"); }
+    { check(kIdleSleepMs==10UL*60UL*1000UL,"idle sleep timeout is 10 minutes");
+      check(!shouldIdleSleep(kIdleSleepMs-1,0,kIdleSleepMs,false,false,false),"does not sleep before idle deadline");
+      check(shouldIdleSleep(kIdleSleepMs,0,kIdleSleepMs,false,false,false),"sleeps at idle deadline when idle");
+      check(!shouldIdleSleep(kIdleSleepMs+5000,0,kIdleSleepMs,true,false,false),"never sleeps while playing");
+      check(!shouldIdleSleep(kIdleSleepMs+5000,0,kIdleSleepMs,false,true,false),"never sleeps during transfer");
+      check(!shouldIdleSleep(kIdleSleepMs+5000,0,kIdleSleepMs,false,false,true),"never sleeps with USB host");
+      const uint32_t start=UINT32_MAX-1000;
+      check(!shouldIdleSleep(uint32_t(start+kIdleSleepMs-1),start,kIdleSleepMs,false,false,false),"idle sleep before wraparound deadline");
+      check(shouldIdleSleep(uint32_t(start+kIdleSleepMs),start,kIdleSleepMs,false,false,false),"idle sleep handles millis wrap"); }
+    { check(kButtonAPin==43 && kButtonASingle==ButtonAction::VolumeDown && kButtonADouble==ButtonAction::Previous && kButtonALong==ButtonAction::VolumeDown,"GPIO43 button mapping");
+      check(kButtonBPin==44 && kButtonBSingle==ButtonAction::VolumeUp && kButtonBDouble==ButtonAction::Next && kButtonBLong==ButtonAction::VolumeUp,"GPIO44 button mapping");
+      check(kButtonBootPin==0 && kButtonBootSingle==ButtonAction::VolumeUp && kButtonBootDouble==ButtonAction::Next && kButtonBootHold==ButtonAction::VolumeDown,"BOOT button mapping"); }
 }
 static std::vector<uint8_t> xingSong(unsigned frames,bool toc) {
     const unsigned size=384;
