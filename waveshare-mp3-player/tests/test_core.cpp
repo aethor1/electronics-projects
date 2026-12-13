@@ -137,8 +137,8 @@ static void testVolume() {
     }
     auto dB=[](double a,double b){ return 20*std::log10(a/b); };
     check(std::fabs(dB(volumeGainQ12(kSpeakerDefaultVolume,kSpeakerMaxGainQ12),5*64))<0.25,"speaker default = old 5/64 loudness");
-    check(std::fabs(dB(volumeGainQ12(kEarbudDefaultVolume,kEarbudMaxGainQ12),44))<0.1,"earbud default is 65 percent");
-    check(kEarbudMaxGainQ12==160,"earbud cap is 2.5/64 for the bridged mono jack");
+    check(std::fabs(dB(volumeGainQ12(kEarbudDefaultVolume,kEarbudMaxGainQ12),44))<0.1,"earbud default loudness");
+    check(kEarbudMaxGainQ12==226,"earbud cap is 3 dB above 2.5/64 for the bridged mono jack");
     check(kSpeakerMaxGainQ12<=kUnityGainQ12,"speaker never above unity");
     check(std::fabs(dB(volumeGainQ12(50,4096),4096)+18.06)<0.1,"half volume is about -18 dB");
     BatchedI2S output;

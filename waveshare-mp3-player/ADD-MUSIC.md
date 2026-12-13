@@ -16,7 +16,7 @@
 | Settings & Apps | `/Player/settings.txt` (from the Mac app) controls theme colours, the queue, a Delete song option (both off unless switched on there), and which games and school apps show in Apps. See [APP-CONTRACT.md](APP-CONTRACT.md) |
 | School apps | Flashcards (decks from the Mac app), Geometry (solves and draws, exact answers like 5√3), Units, Moles and Atoms (ported from the TI-84 Evo apps). Screens: [docs/school](docs/school) |
 | USB drive | Cancel closes the screen without a restart. "Added music" restarts to load new music, or says "No music was added". Ejecting on the computer still restarts by itself |
-| Earbuds volume | Earbuds build starts at 65% volume the first time, then remembers her level |
+| Earbuds volume | Earbuds build starts at 58% volume the first time, then remembers her level |
 | Card updates | `/Player/update.bin` + `/Player/update.txt`, SHA-256 checked, written to a spare slot; goes back to the old version if the new one does not start |
 | Screens | Deeper purple default theme, Apps tab with Games and School inside, file size removed, time left on the right |
 
@@ -24,7 +24,7 @@
 paused, next song starting by itself, shuffle and previous, 24 spot checks of starting and seeking, new screens,
 USB drive copy of 200 songs with eject and restart. **Also checked 2026-12-13:** `/Player/settings.txt`, playlists, song delete, good, damaged and crashing card updates,
 and all 8 games opening and closing while music plays. **NOT yet tested on the real player:** scroll fix, power button
-sleep/menu, BOOT and external buttons, USB Cancel/"Added music", earbuds 65% volume, playing the games by finger,
+sleep/menu, BOOT and external buttons, USB Cancel/"Added music", earbuds 58% volume, playing the games by finger,
 dragging the seek bar by finger, and everything on battery power.
 
 The battery % cannot tell "no pack plugged in" apart from "charging": with USB only, ignore the number.
@@ -66,7 +66,7 @@ starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compi
    count; only page/API requests do).
 4. Volume: slider feel, level after reboot, no distortion at 100 with the knob all the way up
    (if it distorts, lower `kSpeakerMaxGainQ12`), and VolumeUp/VolumeDown if mapped.
-5. Earbuds build: starts at 65% (44/4096) the first time, then remembers her level, and never goes above 160/4096.
+5. Earbuds build: starts at 58% (44/4096) the first time, then remembers her level, and never goes above 226/4096.
 6. New UI on the real LCD: colors, pixel font legibility, touch targets (nav, slider), QR
    scanning distance, LVGL heap with a 128-file folder (`status` heap; preview: 60 KB of 96 KB).
 
@@ -77,8 +77,8 @@ starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compi
 - Only the audio task changes the gain (`SET_VOLUME` command); the UI just queues it.
 - Speaker: default **54** (= old 5/64, +0.05 dB), max = **-6 dB** below full scale (6.4x the old
   fixed level). No boost above unity.
-- Earbuds: 100 on the slider = the hard cap 160/4096 (compile-time checked), default **65**
-  (= 44/4096). Stored separately (`vol_ear`): starts at 65% the first time, then remembers her level.
+- Earbuds: 100 on the slider = the hard cap 226/4096 (compile-time checked), default **58**
+  (= 44/4096). Stored separately (`vol_ear`): starts at 58% the first time, then remembers her level.
 - **The analog knob still sets the ceiling after the DAC.** Turn it fully up to let the slider
   cover the whole range.
 
@@ -158,8 +158,8 @@ while Wi-Fi/USB mode is open.
 ## Earbuds build
 
 `platformio.exe run -e earbuds`: mono, for earbuds wired across the bridged speaker output. The
-bridge doubles the voltage, so the cap is half the old one: 160/4096 (`kEarbudMaxGainQ12`,
-compile-time checked), starting at 65% (44/4096) the first time and then remembering her level.
+bridge doubles the voltage, so the cap is 226/4096 (3 dB above the first 160 limit) (`kEarbudMaxGainQ12`,
+compile-time checked), starting at 58% (44/4096) the first time and then remembering her level.
 ESP8266Audio's `SetGain` is a no-op, so nothing can bypass the cap. **Start with the knob at its
 lowest; the cap value needs a real listening/dummy-load check.** Never put earbuds on the speaker build.
 
@@ -168,8 +168,8 @@ knob from going past about +6 to +10 dB of amp gain, depending on the pot's 20% 
 
 | Build and slider | Jack voltage | Loudness |
 | --- | --- | --- |
-| Earbuds, 65 (default) | 0.05-0.07 V | 87-91 dB |
-| Earbuds, 100 (cap) | 0.16-0.26 V | 98-102 dB |
+| Earbuds, 58 (default) | 0.05-0.07 V | 87-91 dB |
+| Earbuds, 100 (cap) | 0.23-0.37 V | 101-105 dB |
 | Speaker build by mistake | 2.1-3.3 V | 120-124 dB, dangerous |
 
 Not measured yet. Check the AC volts at the jack with dummy loads before anyone listens.

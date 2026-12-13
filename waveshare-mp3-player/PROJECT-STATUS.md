@@ -15,11 +15,12 @@ Last updated 2026-12-13: battery firmware, seek, shuffle, scroll fix, power slee
 | Wi-Fi upload, QR codes, USB drive mode, buttons, earbuds build, Mac app (`241abed`) | Flashed 2026-11-20: Wi-Fi AP starts and stops. **The phone could not open the upload page** ("This site can't be reached") |
 | Upload-page fix, on-screen volume, UI redesign, pause during uploads (`9cbfba3`) | Flashed 2026-12-10. The upload page loads on the phone. An actual MP3 upload is still untested |
 | Battery latch, power button, battery % and time left, seek, shuffle, auto-next, 512-song library, Apps tab, deeper purple (2026-12-13) | Host tests pass. See [ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed) for what was checked on the board |
-| Scroll fix (<60 ms touch dropout hold), power sleep/menu, BOOT + external button mappings, USB Cancel/"Added music", earbuds 65% volume (remembered), earbuds listening (2026-12-13) | **NOT yet tested on the real player** |
+| Scroll fix (<60 ms touch dropout hold), power sleep/menu, BOOT + external button mappings, USB Cancel/"Added music", earbuds 58% volume (remembered), earbuds listening (2026-12-13) | **NOT yet tested on the real player** |
 | `/Player/settings.txt`, playlists, song delete, card updates (good, damaged and crashing), USB drive on and off 6 times in a row, all 8 games open and close with music playing (2026-12-13) | Works on the player, USB power |
 | School apps: Flashcards, Geometry, Units, Moles, Atoms. A 3-card round saved its progress to the card; 65 opens with music playing (2026-12-13) | Works on the player with simulated taps, USB power. Making decks in the Mac app is tested on GitHub only |
 | Moles with one problem screen (Given, unit, of, Find) and the work drawn with crossed-out units. 52 app opens while a song kept exact time at 160 MHz (2026-12-13) | Works on the player with simulated taps, USB power |
-| Power on `BAT_PWR`, two outside volume/skip buttons, sleep after 10 idle minutes, "Sleeping" screen, earbuds build at 160 MHz (2026-12-13) | Host tests pass. **Buttons and sleep NOT yet tested on the real player** |
+| Power on `BAT_PWR`, two outside volume/skip buttons, sleep after 10 idle minutes, "Sleeping" screen, earbuds build at 160 MHz (2026-12-13) | Running on battery, with the buttons working (Aditya, 2026-12-13). The 10-minute sleep and a full battery run are still to be tested |
+| Swipe left/right between tabs, earbud limit raised 3 dB to 226/4096 (2026-12-13) | Works on the player. Loudness not measured |
 | Mac app: compiles, unit tests pass, pages render on GitHub's Macs (2026-12-13) | **Never run with the player** |
 | Mono earbuds build, cap halved for the bridged output (2026-12-13) | Builds and host tests pass. **Never listened to** |
 | Earbud research: the stock speaker output can drive the earbuds in **mono** with no booster or capacitors | Checked against the APA2068 datasheet and the board schematic |
@@ -76,7 +77,7 @@ Speaker wire B -> jack sleeve (isolated from board GND)
    - Power button (`BAT_PWR`): one click = play/pause; hold 1 s = menu with Sleep, Power off, Restart (sleep turns fully off after 8 hours, or at once if the battery is low); click while asleep = wake; hold to turn on from fully off. Paused and untouched for 10 minutes = sleeps by itself (not while a computer is connected). Compare the battery % with a multimeter.
 6. **Swap R7 before charging:** the cell's spec sheet (LP103665, 3000 mAh, 4.2 V full, 3.0 V empty) allows charging at 1C = 3 A, so the stock 2 A is fine for the cell. The weak points are the 1.25 mm plug ([JST GH is rated 1.0 A](https://www.mouser.com/datasheet/2/564/eGH-3476810.pdf); this plug's exact make is unknown), the seller's note of about 1.5 A operating current, and the board's 1.9 A coil. Change R7 from 82 kΩ to 150 kΩ (about 1.2 A) **before connecting the pack and USB-C together**. Check plug polarity with a meter first (red on J1 pin 1).
 7. **Earbuds (mono, bridged speaker output).**
-   - Firmware: flash the `earbuds` build first (starts at 65% volume the first time, then remembers her level). The speaker build is about 13x (22 dB) louder at full volume and is not safe in ears.
+   - Firmware: flash the `earbuds` build first (starts at 58% volume the first time, then remembers her level). The speaker build is about 9x (19 dB) louder at full volume and is not safe in ears.
    - Wiring: speaker cable wire A → jack tip + ring, wire B → sleeve. The sleeve must not touch board ground.
    - Test: AC volts at the jack first, then earbuds held away from the ears with the knob at its lowest.
 8. **Buttons (not yet tested on the real player):**

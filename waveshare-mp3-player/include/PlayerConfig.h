@@ -52,14 +52,14 @@ constexpr uint16_t kSpeakerMaxGainQ12 = 2048;
 constexpr uint8_t kSpeakerDefaultVolume = 54;  // 322/4096 ≈ the old fixed 5/64 (+0.05 dB)
 // Earbuds: the amp can reach ~117 dB SPL in 16-ohm earbuds uncapped (2026-11-03 audit).
 // START LOW and raise only after a listening test with the knob at its lowest.
-constexpr uint16_t kEarbudMaxGainQ12 = 160;
-constexpr uint8_t kEarbudDefaultVolume = 65;
+constexpr uint16_t kEarbudMaxGainQ12 = 226;
+constexpr uint8_t kEarbudDefaultVolume = 58;
 constexpr bool kMonoOutput = true;
 constexpr uint16_t kMaxGainQ12 = PLAYER_EARBUDS ? kEarbudMaxGainQ12 : kSpeakerMaxGainQ12;
 constexpr uint8_t kDefaultVolume = PLAYER_EARBUDS ? kEarbudDefaultVolume : kSpeakerDefaultVolume;
 constexpr uint8_t kVolumeStep = 5;  // per VolumeUp/VolumeDown button press
 static_assert(kMaxGainQ12 <= kUnityGainQ12, "no digital boost above unity");
-static_assert(!PLAYER_EARBUDS || kMaxGainQ12 <= 160, "earbud gain above the safety cap");
+static_assert(!PLAYER_EARBUDS || kMaxGainQ12 <= 226, "earbud gain above the safety cap");
 
 constexpr int kButtonAPin = 43;
 constexpr int kButtonBPin = 44;
