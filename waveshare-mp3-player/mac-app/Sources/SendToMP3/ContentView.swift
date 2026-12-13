@@ -1,211 +1,359 @@
+import AppKit
+import Combine
+import PlayerCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Palette loosely based on a cream-and-plum handheld.
-private enum Palette {
-    static let shell = Color(red: 0.93, green: 0.91, blue: 0.86)
-    static let screen = Color(red: 0.16, green: 0.17, blue: 0.20)
-    static let screenText = Color(red: 0.80, green: 0.93, blue: 0.78)
-    static let accent = Color(red: 0.55, green: 0.18, blue: 0.42)
-    static let accentDark = Color(red: 0.40, green: 0.11, blue: 0.30)
-    static let ink = Color(red: 0.20, green: 0.19, blue: 0.22)
+enum Page: String, CaseIterable, Identifiable {
+    case playlists = "Playlists"
+    case songs = "Songs"
+    case player = "Player"
+    case updates = "Updates"
+    case findMusic = "Find music"
+
+    var id: Self { self }
+    var icon: String {
+        switch self {
+        case .playlists: return "music.note.list"
+        case .songs: return "music.note"
+        case .player: return "ipod"
+        case .updates: return "arrow.down.circle"
+        case .findMusic: return "magnifyingglass"
+        }
+    }
 }
 
+@MainActor
 struct ContentView: View {
-    @EnvironmentObject private var library: Library
-    @EnvironmentObject private var downloader: Downloader
-    @EnvironmentObject private var player: PlayerLink
-    @State private var link = ""
-    @State private var dropTargeted = false
+    @ObservedObject var model: PlayerModel
+    @State var page: Page = .playlists
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        VStack(spacing: 18) {
-            header
-            linkCard
-            songScreen
-            sendButton
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            VStack(alignment: .leading, spacing: 16) {
+                Text(page.rawValue).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                if page != .updates && page != .findMusic && model.data == nil {
+                    disconnected
+                } else {
+                    currentPage
+                }
+                feedback
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(22)
-        .background(Palette.shell)
-        .foregroundStyle(Palette.ink)
+        .onAppear {
+            model.refreshConnection()
+            if page == .updates && !model.checkedUpdates { model.checkUpdates() }
+        }
+        .onReceive(timer) { _ in model.refreshConnection() }
+        .onChange(of: page) { newPage in
+            if newPage == .updates && !model.checkedUpdates { model.checkUpdates() }
+        }
     }
 
-    private var header: some View {
-        VStack(spacing: 4) {
-            Text("Addy's MP3 Player")
-                .font(.system(size: 26, weight: .heavy, design: .rounded))
-            Text("Paste a YouTube link, get the song, send it over.")
-                .font(.system(size: 13, design: .rounded))
-                .foregroundStyle(Palette.ink.opacity(0.65))
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private var linkCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                TextField("https://www.youtube.com/watch?v=…", text: $link)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14, design: .rounded))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(.white))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.ink.opacity(0.15)))
-                    .onSubmit(getSong)
-                    .disabled(downloader.busy)
-
-                Button(action: getSong) {
-                    Text(downloader.busy ? "Working…" : "Get song")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.ink))
-                        .foregroundStyle(.white)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("MP3 Player")
+                .font(.headline)
+                .padding(.bottom, 10)
+            ForEach(Page.allCases) { item in
+                Button { page = item } label: {
+                    Label(item.rawValue, systemImage: item.icon)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 8)
+                        .background(page == item ? Color.accentColor.opacity(0.18) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
-                .disabled(downloader.busy || link.isEmpty)
-                .keyboardShortcut(.defaultAction)
+                .accessibilityAddTraits(page == item ? .isSelected : [])
             }
-            if !downloader.status.isEmpty {
-                StatusLine(text: downloader.status, progress: downloader.busy ? downloader.progress : nil,
-                           failed: downloader.failed)
-            }
-        }
-    }
-
-    /// The "screen" of the handheld: the songs saved on this Mac.
-    private var songScreen: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("SONGS ON THIS MAC")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                Spacer()
-                Text("\(library.songs.count)")
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-            }
-            .foregroundStyle(Palette.screenText.opacity(0.7))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-
-            if library.songs.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 30))
-                    Text("No songs yet.\nPaste a link above, or drop MP3s here.")
-                        .multilineTextAlignment(.center)
-                        .font(.system(size: 13, design: .monospaced))
-                }
-                .foregroundStyle(Palette.screenText.opacity(0.6))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(library.songs) { song in
-                            SongRow(song: song)
-                                .contextMenu {
-                                    Button("Show in Finder") { library.showInFinder(song) }
-                                    Button("Remove from this Mac") { library.moveToTrash(song) }
-                                }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Palette.screen))
-        .overlay(RoundedRectangle(cornerRadius: 16)
-            .stroke(dropTargeted ? Palette.accent : Palette.ink.opacity(0.4), lineWidth: dropTargeted ? 3 : 6))
-        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in library.importFiles([url]) } }
-                }
-            }
-            return true
-        }
-    }
-
-    private var sendButton: some View {
-        VStack(spacing: 10) {
-            Button {
-                Task { await player.send(library.songs) }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: player.busy ? "arrow.triangle.2.circlepath" : "paperplane.fill")
-                    Text(player.busy ? "Sending…" : "Send it to MP3 player")
-                }
-                .font(.system(size: 18, weight: .heavy, design: .rounded))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .background(
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(Palette.accent)
-                        .shadow(color: Palette.accentDark, radius: 0, x: 0, y: 5)
-                )
-                .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-            .disabled(player.busy || downloader.busy)
-
-            if !player.status.isEmpty {
-                StatusLine(text: player.status, progress: player.busy ? player.progress : nil, failed: player.failed)
-            } else {
-                Text("Plug in with USB (tap “USB drive” on the player) or tap “Add music” for Wi-Fi.")
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(Palette.ink.opacity(0.6))
-                    .multilineTextAlignment(.center)
-            }
-        }
-    }
-
-    private func getSong() {
-        let text = link
-        Task {
-            await downloader.download(text, library: library)
-            if !downloader.failed { link = "" }
-        }
-    }
-}
-
-private struct SongRow: View {
-    let song: Song
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "music.note")
-                .foregroundStyle(Palette.accent.opacity(0.9))
-            Text(song.title)
-                .lineLimit(1)
-                .truncationMode(.middle)
             Spacer()
-            Text(song.sizeText)
-                .foregroundStyle(Palette.screenText.opacity(0.5))
-        }
-        .font(.system(size: 13, design: .monospaced))
-        .foregroundStyle(Palette.screenText)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.04)))
-    }
-}
-
-private struct StatusLine: View {
-    let text: String
-    let progress: Double?
-    let failed: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let progress {
-                ProgressView(value: progress).tint(Palette.accent)
+            Divider()
+            Label(model.card == nil ? "Player disconnected" : "Player connected",
+                  systemImage: model.card == nil ? "externaldrive.badge.xmark" : "externaldrive.fill")
+                .font(.caption.weight(.medium))
+            if model.card != nil {
+                HStack {
+                    Button("Eject") { model.eject() }.keyboardShortcut("e", modifiers: .command)
+                    Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Refresh player")
+                        .accessibilityLabel("Refresh player")
+                }
+                .disabled(model.busy != nil)
             }
-            Text(text)
-                .font(.system(size: 12, weight: failed ? .semibold : .regular, design: .rounded))
-                .foregroundStyle(failed ? Color.red : Palette.ink.opacity(0.75))
+        }
+        .padding(16)
+        .frame(width: 182)
+        .background(.regularMaterial)
+    }
+
+    @ViewBuilder private var currentPage: some View {
+        switch page {
+        case .playlists: PlaylistsPage(model: model)
+        case .songs: SongsPage(model: model)
+        case .player:
+            if let data = model.data {
+                PlayerPage(model: model, data: data)
+                    .id((model.card?.root.path ?? "") + "\n" + data.settings.text())
+            }
+        case .updates: UpdatesPage(model: model)
+        case .findMusic: FindMusicPage()
+        }
+    }
+
+    private var disconnected: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Image(systemName: "cable.connector").font(.system(size: 32)).foregroundStyle(.secondary)
+            Text(model.card == nil ? "Connect your player" : "Could not read the player").font(.title2.bold())
+            if model.card == nil {
+                Text("Plug the player into your Mac, then choose Add > USB drive on the player.")
+            } else {
+                Button("Try Again") { model.reload() }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if let busy = model.busy {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(busy + "…")
+                if model.card != nil { Text("Keep the player plugged in.").foregroundStyle(.secondary) }
+            }
+        } else if let problem = model.problem {
+            HStack {
+                Label(problem.message, systemImage: "exclamationmark.circle")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Copy details") { model.copyDetails() }
+            }
+        } else if let status = model.status {
+            Label(status, systemImage: "checkmark.circle")
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor
+struct FindMusicPage: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: "music.note").font(.system(size: 32)).foregroundStyle(.secondary)
+            Text("Find music is coming later.").font(.title2.weight(.semibold))
+            Text("To add MP3s you already have, go to Songs.").foregroundStyle(.secondary)
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+}
+
+struct NamePrompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let initial: String
+    let save: (String) -> Void
+}
+
+struct DeletePrompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let delete: () -> Void
+}
+
+@MainActor
+struct NameEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var name: String
+    let prompt: NamePrompt
+
+    init(_ prompt: NamePrompt) {
+        self.prompt = prompt
+        _name = State(initialValue: prompt.initial)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(prompt.title).font(.headline)
+            TextField("Name", text: $name).focused($focused)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    prompt.save(name)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 360)
+        .onAppear { focused = true }
+    }
+}
+
+@MainActor
+struct SongsPage: View {
+    @ObservedObject var model: PlayerModel
+    @State private var query = ""
+    @State private var namePrompt: NamePrompt?
+    @State private var deletePrompt: DeletePrompt?
+    @State private var targeted = false
+
+    private var grouped: [(key: String, value: [CardSong])] {
+        let songs = model.data?.songs ?? []
+        let results = songs.filter {
+            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.artist.localizedCaseInsensitiveContains(query)
+        }
+        return Dictionary(grouping: results, by: \.artist).sorted {
+            $0.key.localizedStandardCompare($1.key) == .orderedAscending
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("Search songs or artists", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Search songs or artists")
+                Button("Import MP3s…", action: pickFiles).disabled(!model.canEdit)
+            }
+            if grouped.isEmpty {
+                Spacer()
+                Text(query.isEmpty ? "Drop MP3s here or choose Import MP3s." : "No songs match your search.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                List {
+                    ForEach(grouped, id: \.key) { group in
+                        Section(group.key) {
+                            ForEach(group.value) { song in songRow(song) }
+                        }
+                    }
+                }
+                .listStyle(.inset)
+            }
+            Text("Drop MP3 files from Finder to add them to the player.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(targeted ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() == "mp3" }
+            guard model.canEdit, !files.isEmpty else { return false }
+            model.importFiles(files)
+            return true
+        } isTargeted: { targeted = $0 }
+        .sheet(item: $namePrompt) { NameEditor($0) }
+        .alert(deletePrompt?.title ?? "", isPresented: Binding(
+            get: { deletePrompt != nil }, set: { if !$0 { deletePrompt = nil } }
+        ), presenting: deletePrompt) { prompt in
+            Button("Delete", role: .destructive, action: prompt.delete)
+            Button("Cancel", role: .cancel) {}
+        } message: { prompt in
+            Text(prompt.message)
+        }
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.mp3]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK { model.importFiles(panel.urls) }
+    }
+
+    private func songRow(_ song: CardSong) -> some View {
+        HStack {
+            Text(song.title).lineLimit(1)
+            Spacer()
+            Menu {
+                Button("Rename…") {
+                    namePrompt = NamePrompt(title: "Rename song", initial: song.title) { title in
+                        model.edit("Rename song") { card in
+                            try card.renameSong(song, to: title)
+                            return ("Song renamed.", nil)
+                        }
+                    }
+                }
+                Button("Delete…", role: .destructive) {
+                    deletePrompt = DeletePrompt(title: "Delete “\(song.title)”?",
+                                                message: "This removes the song from the player and its playlists.") {
+                        model.edit("Delete song") { card in
+                            try card.deleteSong(song)
+                            return ("Song deleted.", nil)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").accessibilityLabel("Actions for \(song.title)")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(!model.canEdit)
+        }
+    }
+}
+
+@MainActor
+struct UpdatesPage: View {
+    @ObservedObject var model: PlayerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                if let version = model.release?.version {
+                    Text("Latest release: \(version.description)")
+                } else if model.checkedUpdates {
+                    Text("No updates available")
+                }
+                Spacer()
+                Button("Check for Updates") { model.checkUpdates() }.disabled(model.busy != nil)
+            }
+            GroupBox {
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Mac app").font(.headline)
+                        Text("Installed version: \(ReleaseService.installedVersion?.description ?? "Unknown")")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Update Mac App") { model.updateApp() }
+                        .disabled(!model.hasAppUpdate || model.busy != nil)
+                }.padding(8)
+            }
+            GroupBox {
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("MP3 player").font(.headline)
+                        Text(firmwareSummary).foregroundStyle(.secondary)
+                        if let result = model.data?.info.update, result.hasPrefix("failed:") {
+                            Text("The last update did not finish. \(String(result.dropFirst(7)))")
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                            Button("Copy details") { model.copyFirmwareDetails(result) }
+                        }
+                    }
+                    Spacer()
+                    Button("Copy Update to Player") { model.updateFirmware() }
+                        .disabled(!model.hasFirmwareUpdate || !model.canEdit)
+                }.padding(8)
+            }
+            Spacer()
+        }
+    }
+
+    private var firmwareSummary: String {
+        guard model.card != nil else { return "Plug in the player and choose Add > USB drive." }
+        guard let version = model.data?.info.version else { return "Update needed." }
+        return "Installed version: \(version.description)"
     }
 }
