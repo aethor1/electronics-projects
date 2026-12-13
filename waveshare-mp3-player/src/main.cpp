@@ -11,13 +11,16 @@
 #include <string>
 #include "AudioEngine.h"
 #include "ButtonCore.h"
+#include "FirmwareUpdate.h"
 #include "PlaybackCore.h"
 #include "PlayerCore.h"
 #include "PlayerUi.h"
 #include "Power.h"
+#include "SettingsCore.h"
 #include "TransferCore.h"
 #include "UsbDrive.h"
 #include "WifiUpload.h"
+#include "games/GameApi.h"
 #include "vendor/Display_ST7789.h"
 
 static bool sdReady, flashReady, copiedSong;
@@ -41,8 +44,10 @@ static int selectedTrack = 0;
 // the file browser and the buttons are ignored, and the screen stays awake.
 enum class Transfer : uint8_t { None, Wifi, Usb };
 static Transfer transfer=Transfer::None, transferRequest=Transfer::None;
-static bool transferExitRequested, usbCancelArmed;
-static uint32_t transferStartedAt, transferUiAt, usbEjectedAt;
+static bool transferExitRequested, usbCancelArmed, musicAddedRequested, resumeAfterUsb;
+static int powerRequest=-1;
+static uint32_t usbSignature;
+static uint32_t transferStartedAt, transferUiAt, usbEjectedAt, usbNoteUntil;
 static TaskHandle_t uiTaskHandle;
 static bool resumeAfterWifi;
 constexpr uint32_t kUsbResumeMagic=0x52534D32;
@@ -193,7 +198,6 @@ static void saveVolumeIfIdle() {
 static void loadVolume() {
     prefs.begin("player",false);
     uint8_t level=prefs.getUChar(kVolumeKey,player::kDefaultVolume);
-    if(PLAYER_EARBUDS && level>player::kDefaultVolume) level=player::kDefaultVolume; // never boot louder in earbuds
     setVolumeLevel(level); volumeDirty=false;
 }
 static player::PlayOrder order;
@@ -206,6 +210,11 @@ static ui::Segment segment=ui::kSongs;
 static size_t menuTrack, menuRow;
 static uint32_t seenEnds, seenFails, failStreak;
 static bool startedPaused;
+static player::Settings settings;
+static std::vector<size_t> installedApps;
+static const games::App *openGame;
+static lv_point_t touchedPoints[5];
+static size_t touchedCount;
 static void populateBrowser(bool toTop=false);
 static size_t sourceSize() { return playingPlaylist<0 ? tracks.size() : playlists[playingPlaylist].songs.size(); }
 static int sourceTrack(size_t position) {
@@ -279,7 +288,14 @@ static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
     lastTouchProbe=now;
     uint16_t x[5]={}, y[5]={}, strength[5]={}; uint8_t points=0;
     const bool read=Touch_Read_Data();
-    bool pressed = read && Touch_Get_XY(x, y, strength, &points, 5) && points && x[0]<240 && y[0]<320;
+    static player::TouchHold hold(player::kTouchHoldMs);
+    static lv_point_t lastPoint;
+    const bool touched = read && Touch_Get_XY(x, y, strength, &points, 5) && points && x[0]<240 && y[0]<320;
+    const bool pressed = hold.update(touched,now);
+    if(touched) {
+        lastPoint.x=x[0]; lastPoint.y=y[0]; touchedCount=0;
+        for(uint8_t i=0;i<points && i<5;++i) if(x[i]<240 && y[i]<320) { touchedPoints[touchedCount].x=x[i]; touchedPoints[touchedCount++].y=y[i]; }
+    } else if(!pressed) touchedCount=0;
     physicalTouch=pressed;
     static bool wasPressed = false;
     if (pressed) {
@@ -293,7 +309,7 @@ static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
     }
     const bool deliver=wakeGesture.filter(pressed,wasOff);
     if (deliver) {
-        data->point.x=x[0]; data->point.y=y[0]; data->state=LV_INDEV_STATE_PR;
+        data->point=lastPoint; data->state=LV_INDEV_STATE_PR;
         if (!wasPressed) ++touchCount;
     } else data->state=LV_INDEV_STATE_REL;
     wasPressed = pressed;
@@ -341,7 +357,7 @@ static void itemMenu(size_t index) {
     if(track<0 || transfer!=Transfer::None) return;
     menuTrack=track; menuRow=index;
     const player::TrackNames names=player::trackNames(tracks[track].path.c_str());
-    ui::openItemMenu(names.title.c_str(),names.artist.c_str(),segment==ui::kQueue);
+    ui::openItemMenu(names.title.c_str(),names.artist.c_str(),segment==ui::kQueue,settings.queue,settings.remove);
 }
 static bool releaseAudio() {
     if(!audioReady) return true;
@@ -351,10 +367,41 @@ static bool releaseAudio() {
     for(int i=0; i<200 && snapshot().releases==before; ++i) delay(10);
     return snapshot().releases!=before;
 }
+static void deleteTrack(size_t track) {
+    if(track>=tracks.size() || !tracks[track].sd) return;
+    const bool current=int(track)==selectedTrack;
+    const AudioState state=snapshot();
+    const bool paused=!state.running || state.paused;
+    if(current && !releaseAudio()) { ui::setMessage("Player busy; try again."); return; }
+    const String path=tracks[track].path;
+    const bool removed=SD_MMC.remove(path);
+    Serial.printf("DELETE %s path=%s\n",removed?"OK":"FAILED",path.c_str());
+    if(!removed) {
+        if(current) startTrack(selectedTrack,state.elapsedMs,paused);
+        ui::setMessage("Could not delete this song."); return;
+    }
+    const size_t at=order.position();
+    size_t before=0;
+    for(size_t i=0;i<sourceSize() && i<at;++i) if(sourceTrack(i)==int(track)) ++before;
+    tracks.erase(tracks.begin()+track);
+    player::removeIndex(queued,track);
+    for(Playlist &list : playlists) player::removeIndex(list.songs,track);
+    if(selectedTrack>int(track)) --selectedTrack;
+    if(selectedTrack>=int(tracks.size())) selectedTrack=0;
+    const size_t position=at-before<sourceSize() ? at-before : 0;
+    order.reset(sourceSize(),position,shuffleOn,esp_random());
+    sdUsed=SD_MMC.usedBytes(); updateStorage();
+    if(!current) { populateBrowser(); return; }
+    if(!sourceSize()) setSource(-1,0);
+    const int next=sourceTrack(order.position());
+    if(next>=0) startTrack(next,0,paused);
+    else populateBrowser();
+}
 static void menuAction(ui::MenuAction action) {
     lastActivity=millis();
     if(menuTrack>=tracks.size()) return;
     using M=ui::MenuAction;
+    if(action==M::Delete) { if(settings.remove) deleteTrack(menuTrack); return; }
     if(action==M::RemoveFromQueue) { if(menuRow<queued.size()) queued.erase(queued.begin()+menuRow); }
     else if(queued.size()<player::kMaxQueue) {
         if(action==M::PlayNext) queued.insert(queued.begin(),uint16_t(menuTrack));
@@ -364,7 +411,7 @@ static void menuAction(ui::MenuAction action) {
 }
 static void populateBrowser(bool toTop) {
     ui::LibraryView view;
-    view.segment=segment; view.menus=view.queue=player::kQueueEnabled; view.playlists=!playlists.empty();
+    view.segment=segment; view.queue=settings.queue; view.menus=settings.queue || settings.remove; view.playlists=!playlists.empty();
     if(booting) { view.empty="Reading microSD..."; ui::setLibrary(view,true); return; }
     char footer[40]="";
     if(segment==ui::kSongs) {
@@ -429,13 +476,69 @@ static void sortTracks() {
     });
 }
 static void refreshBattery();
+static void closeApp() {
+    if(!openGame) return;
+    openGame->close(); openGame=nullptr;
+    ui::closeAppPage(); lastActivity=millis();
+}
+static void openApp(size_t index) {
+    if(openGame || transfer!=Transfer::None || index>=installedApps.size()) return;
+    const games::App &app=games::kApps[installedApps[index]];
+    lv_obj_t *parent=ui::openAppPage(app.name);
+    if(!parent) return;
+    openGame=&app; app.open(parent);
+}
+static void listApps() {
+    installedApps.clear();
+    if(settings.hasApps) {
+        for(const std::string &id : settings.apps)
+            for(size_t i=0;i<games::kAppCount;++i) if(id==games::kApps[i].id) installedApps.push_back(i);
+    } else for(size_t i=0;i<games::kAppCount;++i) installedApps.push_back(i);
+    std::vector<ui::AppItem> items;
+    for(size_t i : installedApps) items.push_back({games::kApps[i].name,games::kApps[i].players});
+    ui::setApps(items);
+}
+static String readSmallFile(const char *path) {
+    File file=SD_MMC.open(path);
+    if(!file || file.isDirectory() || file.size()>player::kMaxSettingsBytes) return "";
+    file.setTimeout(0);
+    return file.readString();
+}
+static void writePlayerInfo() {
+    if(!SD_MMC.exists(player::kPlayerFolder)) SD_MMC.mkdir(player::kPlayerFolder);
+    String text=String("version=")+player::kFirmwareVersion+"\napps=";
+    for(size_t i=0;i<games::kAppCount;++i) text+=String(i?",":"")+games::kApps[i].id+":"+games::kApps[i].name;
+    text+=String("\nmax_songs=")+player::kMaxTracks+"\nmax_playlists="+player::kMaxPlaylists+"\nupdate="+update::result(prefs)+"\n";
+    if(readSmallFile(player::kInfoFile)==text) return;
+    File file=SD_MMC.open(player::kInfoFile,FILE_WRITE);
+    if(file) { file.print(text); file.close(); }
+}
+static void showUpdateProgress(unsigned percent) {
+    static int shown=-1;
+    if(int(percent)==shown) return;
+    const bool first=shown<0; shown=percent;
+    char text[64]; snprintf(text,sizeof(text),"%u%%\nKeep it plugged in.",percent);
+    if(first || percent%5==0) { ui::openNotice("Updating",text); lv_refr_now(nullptr); }
+}
+static void applyCardChanges() {
+    const String text=readSmallFile(player::kSettingsFile);
+    bool changed=text!=prefs.getString("settings","");
+    if(changed) {
+        prefs.putString("settings",text);
+        changed=text==prefs.getString("settings","");
+    }
+    if(update::waiting()) { update::install(prefs,showUpdateProgress); ui::closeOverlay(); }
+    if(changed) { SD_MMC.end(); esp_restart(); }
+    writePlayerInfo();
+}
+static void openApp(size_t index);
 static void createUI() {
     lv_init(); lv_disp_draw_buf_init(&drawBuffer,drawPixels,nullptr,240*24);
     static lv_disp_drv_t display; lv_disp_drv_init(&display);
     display.hor_res=240; display.ver_res=320; display.draw_buf=&drawBuffer; display.flush_cb=flushDisplay;
     lv_disp_t *disp=lv_disp_drv_register(&display);
     // Same theme call as tools/ui_preview; PlayerUi.cpp styles everything on top of it.
-    lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(0x7C2DF2),lv_color_hex(0xC9A6FF),true,&lv_font_montserrat_14));
+    lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(ui::theme.accent),lv_color_hex(ui::theme.hi),true,&lv_font_montserrat_14));
     static lv_indev_drv_t input; lv_indev_drv_init(&input);
     input.type=LV_INDEV_TYPE_POINTER; input.read_cb=readTouch; touchDevice=lv_indev_drv_register(&input);
     lv_timer_set_period(input.read_timer,player::kTouchFallbackMs);
@@ -455,9 +558,14 @@ static void createUI() {
     actions.addWifi=[]{ transferRequest=Transfer::Wifi; };
     actions.addUsb=[]{ transferRequest=Transfer::Usb; };
     actions.overlayDone=[]{ transferExitRequested=true; };
+    actions.musicAdded=[]{ musicAddedRequested=true; };
+    actions.openApp=openApp;
+    actions.closeApp=closeApp;
+    actions.power=[](ui::PowerAction action){ powerRequest=int(action); };
     ui::create(actions,usbdrive::supported(),volumeLevel);
     populateBrowser();
     refreshBattery();
+    listApps();
     uiReady=true;
     lv_refr_now(nullptr);
 }
@@ -506,7 +614,8 @@ static void wakeScreen() {
 }
 static void applyScreenPolicy() {
     if(booting) return;
-    const auto mode=player::screenMode(millis(),lastActivity,player::kDimAfterMs,player::kScreenOffAfterMs);
+    const auto mode=player::screenMode(millis(),lastActivity,openGame?player::kGameDimAfterMs:player::kDimAfterMs,
+                                       openGame?player::kGameScreenOffAfterMs:player::kScreenOffAfterMs);
     if(mode==screenMode) return;
     if(mode==player::ScreenMode::Off) {
         LCD_SetSleep(true); screenMode=mode;
@@ -570,6 +679,49 @@ static void stopWifi() {
     if(resumeAfterWifi) { resumeAfterWifi=false; sendAction(RESUME); }
     Serial.printf("WIFI_UPLOAD OFF added=%u\n",unsigned(s.filesSaved));
 }
+static uint32_t mix(uint32_t hash,const String &text) {
+    for(unsigned i=0;i<=text.length();++i) hash=(hash^uint8_t(text.c_str()[i]))*16777619u;
+    return hash;
+}
+static uint32_t cardSignature() {
+    uint32_t hash=2166136261u;
+    for(const Track &track : tracks) hash=mix(hash,track.path);
+    for(const Playlist &list : playlists) {
+        hash=mix(hash,list.name);
+        for(uint16_t song : list.songs) hash=mix(hash,String(song));
+    }
+    hash=mix(hash,readSmallFile(player::kSettingsFile));
+    return mix(hash,update::waiting()?"update":"");
+}
+static bool mountCard() {
+    SD_MMC.setPins(14,17,16);
+    return SD_MMC.begin("/sdcard",true,false,20000,8) && SD_MMC.cardType()!=CARD_NONE;
+}
+static void takeCardBack() {
+    usbdrive::end();
+    SD_MMC.end();
+    sdReady=mountCard();
+    rescanLibrary();
+}
+static void closeUsb() {
+    takeCardBack();
+    if(cardSignature()!=usbSignature) usbdrive::restartPlayer();
+    usbResume.magic=0;
+    ui::closeOverlay(); transfer=Transfer::None; lastActivity=millis();
+    if(!tracks.empty()) startTrack(selectedTrack,usbResume.positionMs,!resumeAfterUsb);
+}
+static void finishUsb() {
+    takeCardBack();
+    if(cardSignature()!=usbSignature) {
+        ui::setUsbStatus("Loading the new music..."); lv_refr_now(nullptr);
+        usbdrive::restartPlayer();
+    }
+    const char *error=nullptr;
+    usbCancelArmed=false;
+    usbNoteUntil=millis()+6000;
+    const bool again=sdReady && usbdrive::begin(&error);
+    ui::setUsbStatus(again ? "No music was added. Copy songs into the Music folder first." : "No music was added. Tap Cancel to go back.");
+}
 static void startUsb() {
     if(!usbdrive::supported()) return;
     if(!sdReady) { ui::setAddHint("No microSD card to share over USB."); return; }
@@ -577,13 +729,16 @@ static void startUsb() {
     if(audioReady) {
         const AudioState playing=snapshot();
         usbResume.magic=0;
+        usbResume.positionMs=playing.elapsedMs;
         if(playing.running && !playing.paused) {
-            usbResume.positionMs=playing.elapsedMs;
             strlcpy(usbResume.path,playing.path,sizeof(usbResume.path)); usbResume.magic=kUsbResumeMagic;
         }
         if(!releaseAudio()) { usbResume.magic=0; ui::setAddHint("Player busy; try USB again."); return; }
     }
-    transfer=Transfer::Usb; usbCancelArmed=false; transferExitRequested=false; usbEjectedAt=0;
+    resumeAfterUsb=usbResume.magic==kUsbResumeMagic;
+    usbSignature=cardSignature();
+    Serial.setTxTimeoutMs(0);
+    transfer=Transfer::Usb; usbCancelArmed=musicAddedRequested=transferExitRequested=false; usbEjectedAt=0;
     transferStartedAt=transferUiAt=millis();
     ui::openUsb(); lv_refr_now(nullptr);
     Serial.println("USB_DRIVE ON (this serial port disappears until the player restarts)");
@@ -598,17 +753,18 @@ static void serviceUsb() {
         else if(now-usbEjectedAt>=1500) usbdrive::restartPlayer();
         return;
     }
-    if(transferExitRequested) {
-        transferExitRequested=false;
+    if(transferExitRequested || musicAddedRequested) {
+        const bool added=musicAddedRequested;
+        transferExitRequested=musicAddedRequested=false;
         if(usbdrive::hostAccessed() && !usbCancelArmed) {
             usbCancelArmed=true;
-            ui::setUsbStatus("Eject it on the computer first! Tap Cancel again to restart anyway.");
-        } else usbdrive::restartPlayer();
+            ui::setUsbStatus("Eject it on the computer first! Tap again to continue anyway.");
+        } else if(added) finishUsb();
+        else closeUsb();
         return;
     }
-    if(!usbdrive::hostAccessed() && player::sessionExpired(now,transferStartedAt,player::kUploadIdleTimeoutMs))
-        usbdrive::restartPlayer(); // tapped by accident, never plugged in
-    if(!usbCancelArmed)
+    if(!usbdrive::hostAccessed() && player::sessionExpired(now,transferStartedAt,player::kUploadIdleTimeoutMs)) { closeUsb(); return; }
+    if(!usbCancelArmed && int32_t(now-usbNoteUntil)>=0)
         ui::setUsbStatus(usbdrive::hostAccessed() ? "Computer connected. Eject it there when done." :
                                                                    "Waiting for a computer...");
 }
@@ -633,8 +789,10 @@ static void serviceTransfer() {
     updateWifiOverlay(s);
 }
 
-static void powerOff(const char *title,const char *body) {
+static void shutDown(const char *title,const char *body,ui::PowerAction action) {
     if(transfer==Transfer::Usb) return;
+    update::confirm(prefs);
+    closeApp();
     if(transfer==Transfer::Wifi) stopWifi();
     const uint32_t elapsed=snapshot().elapsedMs;
     releaseAudio();
@@ -645,9 +803,14 @@ static void powerOff(const char *title,const char *body) {
     delay(900);
     LCD_SetSleep(true);
     if(sdReady) SD_MMC.end();
-    Serial.println("POWER_OFF"); Serial.flush();
+    Serial.println("POWER_DOWN"); Serial.flush();
+    if(action==ui::PowerAction::Restart) esp_restart();
+    if(action==ui::PowerAction::Sleep && !power::battery().low()) power::sleep();
     power::off();
 }
+static void goToSleep() { shutDown("Good night","Press the power button to wake it.",ui::PowerAction::Sleep); }
+static void powerOff() { shutDown("Goodbye","Hold the power button to turn it back on.",ui::PowerAction::Off); }
+static void restart() { shutDown("Restarting","",ui::PowerAction::Restart); }
 static void servicePower() {
     const power::Event event=power::poll();
     static uint32_t shownAt=0;
@@ -656,17 +819,22 @@ static void servicePower() {
         prefs.putFloat("use_ma",power::battery().dischargeMa());
         prefs.putFloat("charge_ma",power::battery().chargeMa());
     }
-    if(event==power::Event::Click && transfer==Transfer::None) {
-        if(screenMode==player::ScreenMode::Off) wakeScreen();
-        else { lastActivity=millis()-player::kScreenOffAfterMs; applyScreenPolicy(); }
-    } else if(event==power::Event::Hold) powerOff("Goodbye","Hold the power button to turn back on.");
-    else if(event==power::Event::Empty) powerOff("Battery empty","Plug in to charge.");
+    if(event==power::Event::Click && transfer==Transfer::None) goToSleep();
+    else if(event==power::Event::Hold && transfer==Transfer::None) { wakeScreen(); ui::openPowerMenu(); }
+    else if(event==power::Event::Empty) shutDown("Battery empty","Plug in to charge.",ui::PowerAction::Off);
+    if(powerRequest<0) return;
+    const ui::PowerAction action=ui::PowerAction(powerRequest); powerRequest=-1;
+    if(action==ui::PowerAction::Sleep) goToSleep();
+    else if(action==ui::PowerAction::Off) powerOff();
+    else restart();
 }
 static constexpr player::ButtonTiming kButtonTiming{player::kButtonDebounceMs,player::kButtonDoubleGapMs,player::kButtonLongMs};
 // A button with no double/long mapping reacts on release instead of waiting out the double-click window.
 static player::ButtonGesture buttonA(kButtonTiming,
     player::kButtonADouble==player::ButtonAction::None && player::kButtonALong==player::ButtonAction::None);
 static player::ButtonGesture buttonB(kButtonTiming,
+    player::kButtonBDouble==player::ButtonAction::None && player::kButtonBLong==player::ButtonAction::None);
+static player::ButtonGesture buttonBoot(kButtonTiming,
     player::kButtonBDouble==player::ButtonAction::None && player::kButtonBLong==player::ButtonAction::None);
 static void IRAM_ATTR buttonInterrupt() {
     BaseType_t woken=pdFALSE;
@@ -694,7 +862,7 @@ static void dispatchButton(player::ButtonEvent event,player::ButtonAction single
     else if(event==player::ButtonEvent::Long) runButtonAction(hold);
 }
 static void setupButtons() {
-    for(int pin : {player::kButtonAPin,player::kButtonBPin}) {
+    for(int pin : {player::kButtonAPin,player::kButtonBPin,player::kButtonBootPin}) {
         if(pin<0) continue;
         pinMode(pin,INPUT_PULLUP); // replaces UART0 TX/RX on these pads
         attachInterrupt(pin,buttonInterrupt,CHANGE);
@@ -713,6 +881,14 @@ static bool pollButtons() {
         dispatchButton(buttonB.update(digitalRead(player::kButtonBPin)==LOW,now),
                        player::kButtonBSingle,player::kButtonBDouble,player::kButtonBLong);
         pending|=buttonB.pending();
+    }
+    dispatchButton(buttonBoot.update(digitalRead(player::kButtonBootPin)==LOW,now),
+                   player::kButtonBSingle,player::kButtonBDouble,player::kButtonBLong);
+    pending|=buttonBoot.pending();
+    static uint32_t bootHeldAt, bootStepAt;
+    if(digitalRead(player::kButtonBootPin)==HIGH) bootHeldAt=now;
+    else if(now-bootHeldAt>=player::kButtonLongMs && now-bootStepAt>=player::kButtonRepeatMs) {
+        bootStepAt=now; runButtonAction(player::kButtonBootHold);
     }
     return pending;
 }
@@ -741,7 +917,7 @@ static void serialCommand(const String &line) {
     if(line=="usb-drive") { transferRequest=Transfer::Usb; return; }
     if(line=="rescan") { if(transfer==Transfer::None) rescanLibrary(); return; }
     if(line=="screen-off") {
-        lastActivity=millis()-player::kScreenOffAfterMs; applyScreenPolicy(); return;
+        lastActivity=millis()-player::kGameScreenOffAfterMs; applyScreenPolicy(); return;
     }
     wakeScreen();
     if(line=="pause") sendAction(PAUSE);
@@ -760,7 +936,13 @@ static void serialCommand(const String &line) {
     else if(line.startsWith("menu ")) itemMenu(size_t(line.substring(5).toInt()));
     else if(line=="menu-close") ui::closeItemMenu();
     else if(line=="play-next") { ui::closeItemMenu(); menuAction(ui::MenuAction::PlayNext); }
-    else if(line=="power-off") powerOff("Goodbye","Hold the power button to turn back on.");
+    else if(line=="power-off") powerOff();
+    else if(line=="restart") restart();
+    else if(line=="sleep") goToSleep();
+    else if(line=="power-menu") ui::openPowerMenu();
+    else if(line.startsWith("app ")) openApp(size_t(line.substring(4).toInt()));
+    else if(line=="app-close") closeApp();
+    else if(line=="delete") { ui::closeItemMenu(); menuAction(ui::MenuAction::Delete); }
     else if(line=="files") ui::showTab(ui::kLibrary);
     else if(line=="add") ui::showTab(ui::kAdd);
     else if(line=="storage" || line=="info") ui::showTab(ui::kInfo);
@@ -778,21 +960,32 @@ static void serialCommand(const String &line) {
 }
 void setup() {
     power::latch();
+    if(power::sleptTooLong()) power::off();
     pinMode(5,OUTPUT); digitalWrite(5,LOW); Serial.begin(115200);
     lastActivity=millis();
     uiTaskHandle=xTaskGetCurrentTaskHandle();
     audioReady=audioBegin(uiTaskHandle);
     loadVolume();
     shuffleOn=prefs.getBool("shuffle",false);
+    update::begin(prefs);
+    settings=player::parseSettings(prefs.getString("settings","").c_str());
+    ui::theme=settings.theme;
+    games::host.loadBest=[](const char *id)->uint32_t{ return prefs.getUInt((String("g_")+id).c_str(),0); };
+    games::host.saveBest=[](const char *id,uint32_t value){ prefs.putUInt((String("g_")+id).c_str(),value); };
+    games::host.touchPoints=[](lv_point_t *out,size_t most)->size_t{
+        const size_t count=std::min(most,touchedCount); std::copy(touchedPoints,touchedPoints+count,out); return count;
+    };
+    games::host.random=[]()->uint32_t{ return esp_random(); };
     power::begin(prefs.getFloat("use_ma",0),prefs.getFloat("charge_ma",0));
     LCD_Init(); Touch_SetWakeTask(xTaskGetCurrentTaskHandle());
     Backlight_Init(); Set_Backlight(player::kBrightness);
     tracks.reserve(player::kMaxTracks);
     createUI(); // A visible UI before card scans or imports; no fixed USB wait.
     setupButtons();
-    pinMode(21,OUTPUT); digitalWrite(21,HIGH); delay(10); SD_MMC.setPins(14,17,16);
-    sdReady=SD_MMC.begin("/sdcard",true,false,20000,8);
-    if(sdReady && SD_MMC.cardType()!=CARD_NONE) {
+    pinMode(21,OUTPUT); digitalWrite(21,HIGH); delay(10);
+    sdReady=mountCard();
+    if(sdReady) {
+        applyCardChanges();
         scanStartedAt=millis();
         scanMusic("/Music"); // Prioritize songs before unrelated game/save folders.
         scanMusic("/");
@@ -837,6 +1030,7 @@ void loop() {
         else if(c!='\r' && command.length()<128) command+=c;
     }
     serviceTransfer();
+    if(millis()>=player::kUpdateConfirmMs) update::confirm(prefs);
     saveVolumeIfIdle();
     servicePower();
     advanceWhenDone();

@@ -182,6 +182,13 @@ inline std::string m3uTrackPath(std::string line, const std::string &base) {
     return path;
 }
 
+inline void removeIndex(std::vector<uint16_t> &indexes, size_t removed) {
+    size_t out = 0;
+    for (uint16_t index : indexes)
+        if (index != removed) indexes[out++] = uint16_t(index > removed ? index - 1 : index);
+    indexes.resize(out);
+}
+
 class PlayOrder {
 public:
     void reset(size_t count, size_t current, bool shuffle, uint32_t seed) {

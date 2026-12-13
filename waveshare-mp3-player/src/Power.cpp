@@ -31,6 +31,26 @@ void watchHost(uint32_t now) {
     else if (hostSeen && now - hostSeenAt > 1500) hostSeen = false;
 }
 
+bool listening = false;
+
+[[noreturn]] void deepSleep() {
+    if (listening) detachInterrupt(kKey);
+    gpio_reset_pin(kBacklight);
+    gpio_set_direction(kBacklight, GPIO_MODE_OUTPUT);
+    gpio_set_level(kBacklight, 0);
+    rtc_gpio_hold_en(kBacklight);
+    rtc_gpio_pullup_en(kKey);
+    rtc_gpio_pulldown_dis(kKey);
+    esp_sleep_enable_ext0_wakeup(kKey, 0);
+    esp_deep_sleep_start();
+    for (;;) delay(1000);
+}
+
+void waitForRelease() {
+    while (digitalRead(kKey) == LOW) delay(10);
+    delay(50);
+}
+
 void IRAM_ATTR keyInterrupt(void *task) {
     BaseType_t woken = pdFALSE;
     vTaskNotifyGiveFromISR(static_cast<TaskHandle_t>(task), &woken);
@@ -52,6 +72,7 @@ void begin(float dischargeMa, float chargeMa) {
     rtc_gpio_deinit(kKey);
     pinMode(kKey, INPUT_PULLUP);
     attachInterruptArg(kKey, keyInterrupt, xTaskGetCurrentTaskHandle(), CHANGE);
+    listening = true;
     analogReadResolution(12);
     model.setLearned(dischargeMa, chargeMa);
     lastSof = USB_SERIAL_JTAG.fram_num.sof_frame_index;
@@ -86,23 +107,23 @@ const player::BatteryModel &battery() { return model; }
 bool takeLearned() { return model.takeLearned(); }
 
 void off() {
-    while (digitalRead(kKey) == LOW) delay(10);
-    delay(50);
+    if (!listening) { rtc_gpio_deinit(kKey); pinMode(kKey, INPUT_PULLUP); delay(5); }
+    waitForRelease();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     gpio_set_level(kLatch, 0);
     rtc_gpio_hold_dis(kLatch);
     gpio_set_level(kLatch, 0);
     rtc_gpio_hold_en(kLatch);
     delay(500);
-    detachInterrupt(kKey);
-    gpio_reset_pin(kBacklight);
-    gpio_set_direction(kBacklight, GPIO_MODE_OUTPUT);
-    gpio_set_level(kBacklight, 0);
-    rtc_gpio_hold_en(kBacklight);
-    rtc_gpio_pullup_en(kKey);
-    rtc_gpio_pulldown_dis(kKey);
-    esp_sleep_enable_ext0_wakeup(kKey, 0);
-    esp_deep_sleep_start();
-    for (;;) delay(1000);
+    deepSleep();
 }
+
+void sleep() {
+    waitForRelease();
+    esp_sleep_enable_timer_wakeup(player::kSleepToOffUs);
+    deepSleep();
+}
+
+bool sleptTooLong() { return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER; }
 
 }

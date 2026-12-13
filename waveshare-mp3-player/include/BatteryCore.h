@@ -9,7 +9,7 @@ struct BatteryConfig {
     float capacityMah = 3000;
     float usableFraction = 0.95f;
     float dischargeMa = 120;
-    float chargeMa = 1500;
+    float chargeMa = 1200;
     uint16_t sagMv = 15;
     uint16_t chargeRiseMv = 90;
     uint16_t constantVoltageMv = 4175;

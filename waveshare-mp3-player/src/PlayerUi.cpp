@@ -5,12 +5,15 @@
 #include "TransferCore.h"
 
 namespace ui {
+
+Theme theme;
+
 namespace {
 
-constexpr uint32_t kBody = 0x12072B, kPanel = 0x1E0E45, kPanelHi = 0x321A6B, kLine = 0x3A2178;
-constexpr uint32_t kInk = 0xF4EEFF, kMuted = 0x9C86CC, kHi = 0xC9A6FF;
-constexpr uint32_t kLcd = 0x43179B, kLcdMid = 0x6A3BC9, kLcdDim = 0xC3A5FF, kLcdInk = 0xFFFFFF;
-constexpr uint32_t kAccent = 0x7C2DF2, kAccentDown = 0x5B1CC0, kDanger = 0xFF5C8A;
+const uint32_t &kBody = theme.body, &kPanel = theme.panel, &kPanelHi = theme.panelHi, &kLine = theme.line;
+const uint32_t &kInk = theme.ink, &kMuted = theme.muted, &kHi = theme.hi;
+const uint32_t &kLcd = theme.card, &kLcdMid = theme.cardMid, &kLcdDim = theme.cardDim, &kLcdInk = theme.cardInk;
+const uint32_t &kAccent = theme.accent, &kAccentDown = theme.accentDown, &kDanger = theme.danger;
 constexpr int kW = 240, kH = 320, kHeaderH = 26, kNavY = 272, kNavW = kW / kTabCount;
 constexpr int kListY = 40, kListH = 190, kRowH = 44, kRowPool = 6;
 constexpr uint32_t kSeekHoldMs = 500;
@@ -22,7 +25,7 @@ lv_obj_t *volumeSlider, *volumeValue;
 lv_obj_t *segments[3], *segmentTexts[3], *backButton, *nestedTitle, *list, *listSpacer, *listEmpty, *listFooter;
 lv_obj_t *batteryPercent, *batteryState, *batteryBar, *batteryTime;
 lv_obj_t *freeLabel, *storageBar, *usedLabel, *songsLabel, *addHint;
-lv_obj_t *sheet;
+lv_obj_t *sheet, *appsGrid, *appPage;
 lv_obj_t *overlay, *qr, *qrLine1, *qrLine2, *overlayCorner, *overlayTitle, *qrToggle, *usbStatus;
 struct Row { lv_obj_t *box, *title, *detail, *menu; int index; };
 Row rows[kRowPool];
@@ -310,11 +313,12 @@ void createLibrary(lv_obj_t *p) {
 }
 
 void createApps(lv_obj_t *p) {
-    for (int i = 0; i < 4; ++i) box(p, 92 + (i & 1) * 30, 66 + (i >> 1) * 30, 26, 26, i == 3 ? kPanelHi : kLcd, 7);
-    lv_obj_t *t = text(p, "No apps yet", &lv_font_montserrat_20, kInk, 10, 136, 220);
-    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
-    t = text(p, "Games will show up here.", &lv_font_montserrat_14, kMuted, 10, 164, 220);
-    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    appsGrid = lv_obj_create(p);
+    lv_obj_remove_style_all(appsGrid);
+    lv_obj_set_size(appsGrid, kW, kNavY - kHeaderH);
+    lv_obj_set_scroll_dir(appsGrid, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(appsGrid, LV_SCROLLBAR_MODE_OFF);
+    setApps({});
 }
 
 lv_obj_t *addCard(lv_obj_t *p, int y, const char *icon, const char *title, const char *sub, lv_event_cb_t cb) {
@@ -384,10 +388,20 @@ lv_obj_t *openSheet(int height) {
     oneLine(card, sheetDetail.c_str(), &lv_font_montserrat_12, kMuted, 16, 35, 192);
     return card;
 }
-void sheetButton(lv_obj_t *card, int y, const char *caption, uint32_t bg, uint32_t down, lv_event_cb_t cb, MenuAction action) {
+void sheetButton(lv_obj_t *card, int y, const char *caption, uint32_t bg, uint32_t down, lv_event_cb_t cb, uintptr_t value) {
     lv_obj_t *b = button(card, 12, y, 200, 38, bg, down, 12, nullptr);
-    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(action)));
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, reinterpret_cast<void *>(value));
     centeredText(b, caption, &lv_font_montserrat_14, kInk);
+}
+void confirmDelete(lv_event_t *) {
+    lv_obj_t *card = openSheet(154);
+    sheetButton(card, 60, "Delete from player", 0xB4234F, 0x86183A, menuEvent, uintptr_t(MenuAction::Delete));
+    sheetButton(card, 104, "Keep it", kPanelHi, kLine, [](lv_event_t *) { closeItemMenu(); }, 0);
+}
+void powerEvent(lv_event_t *e) {
+    const PowerAction action = PowerAction(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+    closeItemMenu();
+    if (act.power) act.power(action);
 }
 }
 
@@ -523,16 +537,65 @@ void setBattery(const BatteryInfo &info) {
 
 void setAddHint(const char *t) { setText(addHint, t); }
 
-void openItemMenu(const char *title, const char *detail, bool inQueue) {
-    sheetTitle = title;
-    sheetDetail = detail;
-    lv_obj_t *card = openSheet(inQueue ? 110 : 154);
-    if (inQueue) {
-        sheetButton(card, 60, "Remove from queue", kPanelHi, kLine, menuEvent, MenuAction::RemoveFromQueue);
+void setApps(const std::vector<AppItem> &apps) {
+    lv_obj_clean(appsGrid);
+    if (apps.empty()) {
+        for (int i = 0; i < 4; ++i) box(appsGrid, 92 + (i & 1) * 30, 66 + (i >> 1) * 30, 26, 26, i == 3 ? kPanelHi : kLcd, 7);
+        lv_obj_t *t = text(appsGrid, "No apps yet", &lv_font_montserrat_20, kInk, 10, 136, 220);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
         return;
     }
-    sheetButton(card, 60, "Play next", kPanelHi, kLine, menuEvent, MenuAction::PlayNext);
-    sheetButton(card, 104, "Add to queue", kPanelHi, kLine, menuEvent, MenuAction::AddToQueue);
+    for (size_t i = 0; i < apps.size(); ++i) {
+        lv_obj_t *tile = button(appsGrid, 8 + int(i & 1) * 114, 8 + int(i >> 1) * 76, 110, 68, kPanel, kPanelHi, 14, nullptr);
+        lv_obj_add_event_cb(tile, [](lv_event_t *e) {
+            if (act.openApp) act.openApp(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+        }, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
+        lv_obj_t *title = oneLine(tile, apps[i].name, &lv_font_montserrat_14, kInk, 4, 16, 102);
+        lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_t *players = oneLine(tile, apps[i].players, &lv_font_montserrat_12, kMuted, 8, 38, 94);
+        lv_obj_set_style_text_align(players, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_obj_t *end = box(appsGrid, 0, 8 + int((apps.size() + 1) / 2) * 76 - 1, 1, 1, kBody, 0);
+    lv_obj_clear_flag(end, LV_OBJ_FLAG_CLICKABLE);
+}
+lv_obj_t *openAppPage(const char *name) {
+    if (appPage) return nullptr;
+    appPage = box(lv_scr_act(), 0, 0, kW, kH, kBody, 0);
+    lv_obj_add_flag(appPage, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *back = button(appPage, 0, 0, 44, kHeaderH - 1, kBody, kPanelHi, 0, [](lv_event_t *) { if (act.closeApp) act.closeApp(); });
+    lv_obj_set_ext_click_area(back, 6);
+    centeredText(back, LV_SYMBOL_LEFT, &lv_font_montserrat_16, kHi);
+    oneLine(appPage, name, &lv_font_montserrat_16, kHi, 50, 4, 150);
+    box(appPage, 0, kHeaderH - 1, kW, 1, kLine, 0);
+    return box(appPage, 0, kHeaderH, kW, kH - kHeaderH, kBody, 0);
+}
+void closeAppPage() {
+    if (appPage) lv_obj_del_async(appPage);
+    appPage = nullptr;
+}
+bool appOpen() { return appPage != nullptr; }
+
+void openItemMenu(const char *title, const char *detail, bool inQueue, bool queue, bool remove) {
+    sheetTitle = title;
+    sheetDetail = detail;
+    lv_obj_t *card = openSheet(inQueue ? 110 : 66 + (queue ? 88 : 0) + (remove ? 44 : 0));
+    if (inQueue) {
+        sheetButton(card, 60, "Remove from queue", kPanelHi, kLine, menuEvent, uintptr_t(MenuAction::RemoveFromQueue));
+        return;
+    }
+    if (queue) {
+        sheetButton(card, 60, "Play next", kPanelHi, kLine, menuEvent, uintptr_t(MenuAction::PlayNext));
+        sheetButton(card, 104, "Add to queue", kPanelHi, kLine, menuEvent, uintptr_t(MenuAction::AddToQueue));
+    }
+    if (remove) sheetButton(card, queue ? 148 : 60, LV_SYMBOL_TRASH "  Delete song", kPanelHi, kLine, confirmDelete, 0);
+}
+void openPowerMenu() {
+    sheetTitle = "Power";
+    sheetDetail = "Tap outside to go back";
+    lv_obj_t *card = openSheet(198);
+    sheetButton(card, 60, "Sleep", kAccent, kAccentDown, powerEvent, uintptr_t(PowerAction::Sleep));
+    sheetButton(card, 104, "Power off", kPanelHi, kLine, powerEvent, uintptr_t(PowerAction::Off));
+    sheetButton(card, 148, "Restart", kPanelHi, kLine, powerEvent, uintptr_t(PowerAction::Restart));
 }
 void closeItemMenu() {
     if (sheet) lv_obj_del_async(sheet);
@@ -592,10 +655,11 @@ void openUsb() {
         centeredText(n, digit, &lv_font_unscii_8, kHi);
         text(overlay, steps[i], &lv_font_montserrat_14, kInk, 46, y, 182);
     }
-    text(overlay, "Restarts by itself after the eject.", &lv_font_montserrat_12, kMuted, 14, 224, 212);
+    text(overlay, "Restarts by itself after you eject.", &lv_font_montserrat_12, kMuted, 14, 224, 212);
     usbStatus = text(overlay, "Starting USB...", &lv_font_montserrat_12, kHi, 14, 246, 212, LV_LABEL_LONG_DOT);
     lv_obj_set_height(usbStatus, 30);
-    pillButton(overlay, "Cancel", 12, 282, 216, false, [](lv_event_t *) { if (act.overlayDone) act.overlayDone(); });
+    pillButton(overlay, "Added music", 98, 282, 130, true, [](lv_event_t *) { if (act.musicAdded) act.musicAdded(); });
+    pillButton(overlay, "Cancel", 12, 282, 80, false, [](lv_event_t *) { if (act.overlayDone) act.overlayDone(); });
 }
 void setUsbStatus(const char *t) { if (usbStatus) setText(usbStatus, t); }
 

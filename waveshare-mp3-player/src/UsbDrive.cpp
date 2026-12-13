@@ -5,6 +5,7 @@
 #include <SD_MMC.h>
 #include <USB.h>
 #include <USBMSC.h>
+#include <tusb.h>
 #include <sdmmc_cmd.h>
 #include <driver/periph_ctrl.h>
 #include <soc/rtc_cntl_reg.h>
@@ -15,7 +16,7 @@ namespace {
 
 USBMSC msc;
 sdmmc_card_t *card = nullptr;
-volatile bool accessed = false, ejectedFlag = false, started = false;
+volatile bool accessed = false, ejectedFlag = false, started = false, exported = false;
 
 // SD_MMC keeps the initialized card in a protected member; a pointer-to-member taken
 // through a derived class reads it without changing the library.
@@ -50,7 +51,8 @@ bool supported() { return true; }
 bool begin(const char **error) {
     static const char *unused;
     const char **err = error ? error : &unused;
-    if (started) return true;
+    if (exported) return true;
+    accessed = ejectedFlag = false;
 
     // Marker + Music folder through the normal filesystem, closed (synced) before export.
     if (!SD_MMC.exists(player::kMusicFolder)) SD_MMC.mkdir(player::kMusicFolder);
@@ -65,6 +67,12 @@ bool begin(const char **error) {
     if (!card || card->csd.capacity <= 0 || card->csd.sector_size != 512) {
         *err = "microSD not ready for USB.";
         return false;
+    }
+    if (started) {
+        exported = true;
+        msc.mediaPresent(true);
+        tud_connect();
+        return true;
     }
     msc.vendorID("Addy");
     msc.productID("MP3 Player");
@@ -82,12 +90,22 @@ bool begin(const char **error) {
         *err = "USB could not start.";
         return false;
     }
-    started = true;
+    started = exported = true;
     return true;
 }
 
 bool hostAccessed() { return accessed; }
 bool ejected() { return ejectedFlag; }
+
+void end() {
+    if (!exported) return;
+    msc.mediaPresent(false);
+    delay(50);
+    tud_disconnect();
+    delay(100);
+    exported = false;
+    card = nullptr;
+}
 
 void restartPlayer() {
     if (started) {
@@ -113,6 +131,7 @@ bool begin(const char **error) {
 }
 bool hostAccessed() { return false; }
 bool ejected() { return false; }
+void end() {}
 void restartPlayer() { esp_restart(); }
 }  // namespace usbdrive
 

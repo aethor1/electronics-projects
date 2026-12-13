@@ -14,6 +14,18 @@ inline ScreenMode screenMode(uint32_t now, uint32_t activeAt, uint32_t dimMs, ui
 inline uint32_t backlightDuty(uint8_t percent) {
     return (uint32_t(percent > 100 ? 100 : percent) * 1023 + 50) / 100;
 }
+class TouchHold {
+public:
+    explicit TouchHold(uint32_t holdMs) : holdMs_(holdMs) {}
+    bool update(bool touched, uint32_t now) {
+        if (touched) { down_ = true; seenAt_ = now; }
+        else if (down_ && now - seenAt_ >= holdMs_) down_ = false;
+        return down_;
+    }
+private:
+    uint32_t holdMs_, seenAt_ = 0;
+    bool down_ = false;
+};
 class WakeGesture {
 public:
     bool filter(bool pressed, bool wasOff) {

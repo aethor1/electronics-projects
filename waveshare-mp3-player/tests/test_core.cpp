@@ -3,6 +3,7 @@
 #include "ButtonCore.h"
 #include "PlaybackCore.h"
 #include "BatteryCore.h"
+#include "SettingsCore.h"
 #include "BatchedI2S.h"
 #include "vendor/Display_ST7789.h"
 #include <algorithm>
@@ -135,7 +136,7 @@ static void testVolume() {
     }
     auto dB=[](double a,double b){ return 20*std::log10(a/b); };
     check(std::fabs(dB(volumeGainQ12(kSpeakerDefaultVolume,kSpeakerMaxGainQ12),5*64))<0.25,"speaker default = old 5/64 loudness");
-    check(std::fabs(dB(volumeGainQ12(kEarbudDefaultVolume,kEarbudMaxGainQ12),64))<0.25,"earbud default = 1/64 (bridged output doubles the voltage)");
+    check(std::fabs(dB(volumeGainQ12(kEarbudDefaultVolume,kEarbudMaxGainQ12),44))<0.1,"earbud default is 65 percent");
     check(kEarbudMaxGainQ12==160,"earbud cap is 2.5/64 for the bridged mono jack");
     check(kSpeakerMaxGainQ12<=kUnityGainQ12,"speaker never above unity");
     check(std::fabs(dB(volumeGainQ12(50,4096),4096)+18.06)<0.1,"half volume is about -18 dB");
@@ -354,13 +355,36 @@ static void testBattery() {
     { BatteryModel b; float mv=4100; for(int i=0;i<9*1800;++i,now+=2000) { mv-=0.03f; b.update(now,mv,false); }
       check(b.takeLearned() && !b.takeLearned(),"learns the real drain once per save");
       check(b.dischargeMa()>=30 && b.dischargeMa()<=500,"learned drain stays plausible");
-      BatteryModel c; c.setLearned(5,9000); check(c.dischargeMa()==120 && c.chargeMa()==1500,"bad saved values ignored"); }
+      BatteryModel c; c.setLearned(5,9000); check(c.dischargeMa()==120 && c.chargeMa()==1200,"bad saved values ignored"); }
     char text[24];
     auto shown=[&](unsigned m){ batteryTimeText(text,sizeof(text),m); return std::string(text); };
     check(shown(7)=="7 min" && shown(43)=="45 min" && shown(60)=="1 h" && shown(134)=="2 h 15 min" && shown(1423)=="24 h","time text");
 }
+static void testSettings() {
+    using namespace player;
+    const Settings none=parseSettings("");
+    check(!none.queue && !none.remove && !none.hasApps && none.theme.accent==ui::Theme().accent,"empty settings are the defaults");
+    const Settings s=parseSettings("\xEF\xBB\xBFqueue=1\r\ndelete=1\r\n# color.ink=000000\napps=chess,,flappy\ncolor.accent=00ff7A\ncolor.body=12345\ncolor.ink=zzzzzz\ncolor.nope=111111\njunk\nfuture=9");
+    check(s.queue && s.remove && s.hasApps && s.apps.size()==2 && s.apps[1]=="flappy","switches and app order");
+    check(s.theme.accent==0x00FF7A && s.theme.body==ui::Theme().body && s.theme.ink==ui::Theme().ink,"good colours used, bad ones ignored");
+    check(parseSettings("apps=").hasApps && parseSettings("apps=").apps.empty(),"no apps installed");
+    const std::string sha(64,'a');
+    const UpdateInfo u=parseUpdate("version=1.0.1\nsize=1404141\nsha256="+sha+"\n");
+    check(u.valid(0x300000) && u.version=="1.0.1" && u.size==1404141,"update file");
+    check(!parseUpdate("version=1.0.1\nsize=9999999\nsha256="+sha).valid(0x300000),"oversized update refused");
+    check(!parseUpdate("version=1.0.1\nsize=1404141\nsha256=XYZ").valid(0x300000) && !parseUpdate("").valid(0x300000),"damaged update file refused");
+}
+static void testTouch() {
+    player::TouchHold hold(60);
+    check(!hold.update(false,0) && hold.update(true,10),"press starts at once");
+    for(uint32_t t=25;t<400;t+=15) check(hold.update((t/15)%3==0,t),"dropped samples do not end a drag");
+    hold.update(true,400);
+    check(hold.update(false,459) && !hold.update(false,460),"release after a short quiet time");
+    player::TouchHold wrap(60); wrap.update(true,UINT32_MAX-10);
+    check(wrap.update(false,20) && !wrap.update(false,60),"touch hold handles millis wrap");
+}
 int main() {
     testPolicy(); testTags(); testReadAhead(); testBatch(); testPcm(); testVolume(); testActualAudioOutput(); testActualLcd(); testTransfer(); testButtons();
-    testSongInfo(); testNames(); testOrder(); testBattery();
-    std::cout<<"PASS: core, PCM fidelity, volume curve/cap, short writes, I2S lifecycle, ID3 bounds, read-ahead, sleep/wake, LCD protocol, upload names, buttons, seek, names, shuffle, battery\n";
+    testSongInfo(); testNames(); testOrder(); testBattery(); testSettings(); testTouch();
+    std::cout<<"PASS: core, PCM fidelity, volume curve/cap, short writes, I2S lifecycle, ID3 bounds, read-ahead, sleep/wake, LCD protocol, upload names, buttons, seek, names, shuffle, battery, settings, touch\n";
 }

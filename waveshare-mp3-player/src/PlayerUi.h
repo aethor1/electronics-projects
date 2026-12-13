@@ -3,12 +3,15 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <vector>
+#include "Theme.h"
 
 namespace ui {
 
 enum Tab : uint8_t { kPlayer, kLibrary, kApps, kAdd, kInfo, kTabCount };
 enum Segment : uint8_t { kSongs, kPlaylists, kQueue };
-enum class MenuAction : uint8_t { PlayNext, AddToQueue, RemoveFromQueue };
+enum class MenuAction : uint8_t { PlayNext, AddToQueue, RemoveFromQueue, Delete };
+enum class PowerAction : uint8_t { Sleep, Off, Restart };
 
 struct Actions {
     void (*previous)();
@@ -26,6 +29,10 @@ struct Actions {
     void (*addWifi)();
     void (*addUsb)();
     void (*overlayDone)();
+    void (*musicAdded)();
+    void (*openApp)(size_t index);
+    void (*closeApp)();
+    void (*power)(PowerAction action);
 };
 
 struct NowPlaying {
@@ -44,6 +51,8 @@ struct LibraryView {
     bool menus = true, playlists = false, queue = false;
     const char *empty = "", *footer = "";
 };
+
+struct AppItem { const char *name, *players; };
 
 struct StorageInfo {
     bool sdReady = false;
@@ -68,8 +77,13 @@ void setLibrary(const LibraryView &view, bool toTop);
 void setStorage(const StorageInfo &info);
 void setBattery(const BatteryInfo &info);
 void setAddHint(const char *text);
+void setApps(const std::vector<AppItem> &apps);
+lv_obj_t *openAppPage(const char *name);
+void closeAppPage();
+bool appOpen();
 
-void openItemMenu(const char *title, const char *detail, bool inQueue);
+void openItemMenu(const char *title, const char *detail, bool inQueue, bool queue, bool remove);
+void openPowerMenu();
 void closeItemMenu();
 
 void openWifi(const char *ssid, const char *password, const char *url);

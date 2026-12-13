@@ -14,5 +14,7 @@ bool usbHost();
 const player::BatteryModel &battery();
 bool takeLearned();
 [[noreturn]] void off();
+[[noreturn]] void sleep();
+bool sleptTooLong();
 
 }

@@ -6,10 +6,12 @@
 #include <string>
 #include <vector>
 #include "PlayerConfig.h"
+#include "PlayerCore.h"
 #include "PlayerUi.h"
 #include "WifiUpload.h"
 
-extern "C" uint32_t millis(void) { static uint32_t now; return now += 5; }
+static uint32_t clockMs;
+extern "C" uint32_t millis(void) { return clockMs; }
 
 static uint8_t frame[240 * 320 * 3];
 static lv_color_t drawPixels[240 * 320];
@@ -33,6 +35,42 @@ static void shot(const char *name) {
     fclose(f);
     printf("shot %s\n", name);
 }
+static bool fingerSeen, smooth = true;
+static lv_point_t finger;
+static int opened;
+static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
+    static player::TouchHold hold(player::kTouchHoldMs);
+    const bool pressed = smooth ? hold.update(fingerSeen, clockMs) : fingerSeen;
+    data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->point = finger;
+}
+static void run(uint32_t ms, bool touching, int dropEvery = 0) {
+    for (uint32_t t = 0; t < ms; t += 5) {
+        clockMs += 5;
+        fingerSeen = touching && (!dropEvery || (clockMs / 15) % dropEvery);
+        lv_timer_handler();
+    }
+}
+static void tap(int x, int y) {
+    finger.x = x; finger.y = y;
+    run(80, true); run(200, false);
+}
+static void drag(int x, int from, int to, int dropEvery) {
+    finger.x = x; finger.y = from;
+    run(120, true, dropEvery);
+    for (int i = 0; i <= 20; ++i) { finger.y = from + (to - from) * i / 20; run(15, true, dropEvery); }
+    run(1500, false);
+}
+static lv_obj_t *scrolled(lv_obj_t *parent) {
+    if (lv_obj_get_scroll_y(parent) > 0) return parent;
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(parent); ++i)
+        if (lv_obj_t *found = scrolled(lv_obj_get_child(parent, i))) return found;
+    return nullptr;
+}
+static void expect(bool ok, const char *what) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) exit(1);
+}
 static size_t heapUsed() {
     lv_mem_monitor_t m;
     lv_mem_monitor(&m);
@@ -48,7 +86,10 @@ int main(int argc, char **argv) {
     lv_disp_drv_init(&display);
     display.hor_res = 240; display.ver_res = 320; display.draw_buf = &buffer; display.flush_cb = flush;
     lv_disp_t *disp = lv_disp_drv_register(&display);
-    // Same theme call as the firmware's main.cpp.
+    static lv_indev_drv_t input;
+    lv_indev_drv_init(&input);
+    input.type = LV_INDEV_TYPE_POINTER; input.read_cb = readTouch; input.scroll_limit = 8;
+    lv_indev_drv_register(&input);
     lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x7C2DF2), lv_color_hex(0xC9A6FF), true, &lv_font_montserrat_14));
 
     ui::Actions actions{};
@@ -58,6 +99,13 @@ int main(int argc, char **argv) {
     actions.describeItem = [](size_t index, std::string &title, std::string &detail) {
         title = songs[index % 6][0]; detail = songs[index % 6][1];
     };
+    actions.openItem = [](size_t) { ++opened; };
+    static int powered = -1, cancelled, added, opens;
+    actions.power = [](ui::PowerAction action) { powered = int(action); };
+    actions.overlayDone = [] { ++cancelled; };
+    actions.musicAdded = [] { ++added; };
+    actions.openApp = [](size_t) { ++opens; ui::openAppPage("Chess"); };
+    actions.closeApp = [] { ui::closeAppPage(); };
     ui::create(actions, true, player::kDefaultVolume);
     ui::BatteryInfo battery;
     battery.percent = 72; battery.minutes = 1020;
@@ -82,8 +130,37 @@ int main(int argc, char **argv) {
     ui::showTab(ui::kLibrary);
     shot("3-library");
     const size_t fullFolder = heapUsed();
+    smooth = false;
+    drag(100, 220, 60, 3);
+    expect(opened > 0, "without smoothing the same drag opens a song");
+    smooth = true; opened = 0;
+    ui::setLibrary(view, true);
+    drag(100, 220, 60, 3);
+    expect(opened == 0, "a drag with dropped samples opens no song");
+    expect(scrolled(lv_scr_act()) != nullptr, "a drag with dropped samples scrolls the list");
+    drag(100, 60, 220, 3); drag(100, 60, 220, 3);
+    tap(100, 110);
+    expect(opened == 1, "a tap opens one song");
+
+    ui::openPowerMenu();
+    shot("c-power-menu");
+    tap(120, 320 - 198 + 124);
+    printf("power action=%d\n", powered);
+    ui::openItemMenu("No Scrubs", "TLC", false, true, true);
+    shot("d-song-menu");
+    ui::closeItemMenu();
+    run(50, false);
+
     ui::showTab(ui::kApps);
     shot("4-apps");
+    ui::setApps({{"Chess", "2 players"}, {"Dots & Boxes", "2 players"}, {"Four in a Row", "2 players"}, {"Tic-Tac-Toe", "2 players"},
+                 {"Paddle Duel", "2 players"}, {"Flappy Note", "1 player"}, {"Snake", "1 player"}, {"Merge 2048", "1 player"}});
+    shot("b-apps-games");
+    tap(60, 60);
+    expect(opens == 1 && ui::appOpen(), "a tile opens its game");
+    shot("e-game-page");
+    tap(20, 12);
+    expect(!ui::appOpen(), "the back button closes the game");
     ui::showTab(ui::kAdd);
     shot("5-add-music");
 
@@ -110,6 +187,8 @@ int main(int argc, char **argv) {
     ui::openUsb();
     ui::setUsbStatus("Computer connected. Eject it there when done.");
     shot("a-usb-drive");
+    tap(50, 298); tap(160, 298);
+    expect(cancelled == 1 && added == 1, "Cancel and Added music are separate buttons");
     ui::closeOverlay();
 
     printf("lvgl_heap_used after_create=%zu library_172=%zu wifi_overlay=%zu of %u\n",
