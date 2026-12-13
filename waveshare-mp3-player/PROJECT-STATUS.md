@@ -1,6 +1,6 @@
 # Project status: done, have, need, to do
 
-Last updated 2026-12-13: battery firmware, seek, shuffle, scroll fix, power sleep/menu, button mappings, USB Cancel/"Added music", settings file, and card firmware updates are written. **Earbuds are mono, final.** None of the latest changes or anything on battery power has been tested on the real player yet.
+Last updated 2026-12-13: battery firmware, seek, shuffle, scroll fix, power sleep/menu, button mappings, USB Cancel/"Added music", settings file, and card firmware updates are written. **Earbuds are mono, final.** Themes, playlists, song delete, games and card updates passed on the real player over USB. Scrolling by finger, the buttons, sleep, and anything on battery are still untested.
 
 **Deadline: everything done by Thu 2026-12-24.** Day-by-day plan: [GOOGLE-TASKS.md](GOOGLE-TASKS.md).
 
@@ -15,7 +15,9 @@ Last updated 2026-12-13: battery firmware, seek, shuffle, scroll fix, power slee
 | Wi-Fi upload, QR codes, USB drive mode, buttons, earbuds build, Mac app (`241abed`) | Flashed 2026-11-20: Wi-Fi AP starts and stops. **The phone could not open the upload page** ("This site can't be reached") |
 | Upload-page fix, on-screen volume, UI redesign, pause during uploads (`9cbfba3`) | Flashed 2026-12-10. The upload page loads on the phone. An actual MP3 upload is still untested |
 | Battery latch, power button, battery % and time left, seek, shuffle, auto-next, 512-song library, Apps tab, deeper purple (2026-12-13) | Host tests pass. See [ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed) for what was checked on the board |
-| Scroll fix (<60 ms touch dropout hold), power sleep/menu, BOOT + external button mappings, USB Cancel/"Added music", earbuds 65% volume (remembered), `/Player/settings.txt` (theme, queue, delete, games), card firmware updates with SHA-256 + rollback (2026-12-13) | **NOT yet tested on the real player** |
+| Scroll fix (<60 ms touch dropout hold), power sleep/menu, BOOT + external button mappings, USB Cancel/"Added music", earbuds 65% volume (remembered), earbuds listening (2026-12-13) | **NOT yet tested on the real player** |
+| `/Player/settings.txt`, playlists, song delete, card updates (good, damaged and crashing), USB drive on and off 6 times in a row, all 8 games open and close with music playing (2026-12-13) | Works on the player, USB power |
+| Mac app: compiles, unit tests pass, pages render on GitHub's Macs (2026-12-13) | **Never run with the player** |
 | Mono earbuds build, cap halved for the bridged output (2026-12-13) | Builds and host tests pass. **Never listened to** |
 | Earbud research: the stock speaker output can drive the earbuds in **mono** with no booster or capacitors | Checked against the APA2068 datasheet and the board schematic |
 

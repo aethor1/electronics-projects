@@ -20,9 +20,10 @@
 
 **Checked on the board (USB power, speaker build, earlier revision):** 201 songs listed, boot in 1.9 s, seek while playing and
 paused, next song starting by itself, shuffle and previous, 24 spot checks of starting and seeking, new screens,
-USB drive copy of 200 songs with eject and restart. **NOT yet tested on the real player:** scroll fix, power button
-sleep/menu, BOOT and external buttons, USB Cancel/"Added music", earbuds 65% volume, `/Player/settings.txt` (theme,
-queue, delete, games), card firmware updates, dragging the seek bar by finger, and everything on battery power.
+USB drive copy of 200 songs with eject and restart. **Also checked 2026-12-13:** `/Player/settings.txt`, playlists, song delete, good, damaged and crashing card updates,
+and all 8 games opening and closing while music plays. **NOT yet tested on the real player:** scroll fix, power button
+sleep/menu, BOOT and external buttons, USB Cancel/"Added music", earbuds 65% volume, playing the games by finger,
+dragging the seek bar by finger, and everything on battery power.
 
 The battery % cannot tell "no pack plugged in" apart from "charging": with USB only, ignore the number.
 

@@ -8,7 +8,7 @@ plays on the board. **2026-12-13:** battery support, seek, shuffle, auto-next, p
 scroll fix, power sleep/menu, button mappings, USB Cancel/"Added music", `/Player/settings.txt`
 (theme, queue, delete, games), and card firmware updates:
 [ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed) and [APP-CONTRACT.md](APP-CONTRACT.md).
-**Not yet tested on the real player:** those latest changes and everything on battery power.
+What has and has not been tested on the real player: [PROJECT-STATUS.md](PROJECT-STATUS.md).
 
 ![New UI, rendered from the firmware's UI code on a PC](docs/ui/overview.png)
 
