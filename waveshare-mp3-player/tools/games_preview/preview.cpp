@@ -180,27 +180,59 @@ void tictac(const games::App &app) {
 }
 
 void pong(const games::App &app) {
+    require(std::strcmp(app.name, "Ping Pong") == 0, "Ping Pong title");
     start();
-    require(!modal(), "Pong started");
-    padCount = 2;
-    pads[0] = {59, 243 + header};
-    pads[1] = {182, 58 + header};
+    require(!modal(), "Ping Pong started");
+    constexpr int top = 47, bottom = 246;
+    auto paddles = [](int bottomX, int topX) {
+        verifyPixel(bottomX, 212 + header, ui::theme.hi, "player 1 paddle");
+        verifyPixel(topX, 80 + header, ui::theme.danger, "player 2 paddle");
+        verifyPixel(bottomX, 278 + header, ui::theme.hi, "player 1 thumb follows paddle");
+        verifyPixel(topX, 15 + header, ui::theme.danger, "player 2 thumb follows paddle");
+    };
+    padCount = 1;
+    pads[0] = {55, 210 + header};
     advance();
-    verifyPixel(59, 240 + header, ui::theme.hi, "bottom paddle follows first finger");
-    verifyPixel(182, 60 + header, ui::theme.danger, "top paddle follows second finger");
-    pads[0] = {145, 61 + header};
-    pads[1] = {71, 239 + header};
+    pads[0] = {58, bottom + header};
     advance();
-    verifyPixel(71, 240 + header, ui::theme.hi, "bottom paddle follows reordered points");
-    verifyPixel(145, 60 + header, ui::theme.danger, "top paddle follows reordered points");
-    for (int i = 0; i < 29; ++i) advance(15);
-    shot(app, "mid");
-    for (int i = 0; i < 2400 && !modal(); ++i) {
-        pads[0].x = pads[1].x = (i / 100) % 2 ? 239 : 0;
-        advance(15);
-    }
+    paddles(120, 120);
     padCount = 0;
-    require(modal(), "Pong played to seven");
+    advance();
+
+    refreshed = 0;
+    padCount = 2;
+    pads[0] = {59, bottom + header};
+    pads[1] = {182, top + header};
+    advance();
+    paddles(59, 182);
+    require(refreshed < width * height / 4, "Ping Pong redraws only small areas when both sliders move");
+    pads[0] = {145, 64 + header};
+    pads[1] = {71, 215 + header};
+    advance();
+    paddles(71, 145);
+    pads[0] = {38, 2 + header};
+    pads[1] = {201, 292 + header};
+    advance();
+    paddles(201, 38);
+    verifyPixel(225, 212 + header, ui::theme.hi, "player 1 reaches right wall");
+    verifyPixel(14, 80 + header, ui::theme.danger, "player 2 reaches left wall");
+    pads[0].x = 201;
+    pads[1].x = 38;
+    advance();
+    paddles(38, 201);
+    verifyPixel(14, 212 + header, ui::theme.hi, "player 1 reaches left wall");
+    verifyPixel(225, 80 + header, ui::theme.danger, "player 2 reaches right wall");
+    pads[1].x = 77;
+    pads[0].x = 169;
+    advance();
+    paddles(77, 169);
+    for (int i = 0; i < 88; ++i) advance(15);
+    shot(app, "mid");
+
+    pads[0].x = pads[1].x = 38;
+    for (int i = 0; i < 2400 && !modal(); ++i) advance(15);
+    padCount = 0;
+    require(modal(), "Ping Pong played to seven");
     shot(app, "result");
 }
 
@@ -294,7 +326,7 @@ int main(int argc, char **argv) {
     games::host = {};
     auto *parent = createParent(games::kPongApp);
     start();
-    require(modal(), "Pong handles unavailable touch host");
+    require(modal(), "Ping Pong handles unavailable touch host");
     close(games::kPongApp, parent);
     printf("Peak sampled playing LVGL heap delta: %u bytes (%zu-bit host)\n", maxHeapDelta, sizeof(void *) * 8);
 }

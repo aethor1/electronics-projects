@@ -1,5 +1,6 @@
 #include "SnakeCore.h"
 #include "GameApi.h"
+#include "Swipe.h"
 #include "Theme.h"
 #include <stdio.h>
 #include <string.h>
@@ -16,17 +17,19 @@ constexpr int kBoardW = SnakeCore::kCols * kCell;
 constexpr int kBoardH = SnakeCore::kRows * kCell;
 constexpr int kBoardX = (games::kWidth - kBoardW) / 2;
 constexpr int kBoardY = 9;
-constexpr int kSwipeMin = 18;
 
 ui::Theme th;
 SnakeCore core;
+games::Swipe swipe{true};
 uint32_t bestScore = 0;
 bool newBest = false;
-lv_point_t pressPt{};
-bool dragging = false;
+bool pressedNewBtn = false;
+bool suppressNewClick = false;
+lv_point_t newPressPt{};
 
 lv_obj_t *scoreLabel = nullptr;
 lv_obj_t *bestLabel = nullptr;
+lv_obj_t *newBtn = nullptr;
 lv_obj_t *arena = nullptr;
 lv_obj_t *startCard = nullptr;
 lv_obj_t *overCard = nullptr;
@@ -97,7 +100,9 @@ void invalidateCell(int16_t cell) {
 void startNewGame() {
     core.reset(seedRng());
     newBest = false;
-    dragging = false;
+    swipe.cancel();
+    pressedNewBtn = false;
+    suppressNewClick = false;
     if (loopTimer) lv_timer_set_period(loopTimer, core.stepMs());
     syncHud();
     syncOverlays();
@@ -209,6 +214,23 @@ void onTick(lv_timer_t *) {
     }
 }
 
+SnakeCore::Dir toSnakeDir(games::Swipe::Dir d) {
+    if (d == games::Swipe::Dir::Up) return SnakeCore::Dir::Up;
+    if (d == games::Swipe::Dir::Down) return SnakeCore::Dir::Down;
+    if (d == games::Swipe::Dir::Left) return SnakeCore::Dir::Left;
+    return SnakeCore::Dir::Right;
+}
+
+void applySwipeDir(games::Swipe::Dir d) {
+    if (d == games::Swipe::Dir::None) return;
+    bool wasReady = core.state == SnakeCore::State::Ready;
+    core.queueDir(toSnakeDir(d));
+    if (wasReady && core.state == SnakeCore::State::Playing) {
+        syncOverlays();
+        if (arena) lv_obj_invalidate(arena);
+    }
+}
+
 void onTouch(lv_event_t *e) {
     lv_event_code_t code = lv_event_get_code(e);
     lv_indev_t *in = lv_indev_get_act();
@@ -216,32 +238,39 @@ void onTouch(lv_event_t *e) {
     lv_point_t pt{};
     lv_indev_get_point(in, &pt);
     if (code == LV_EVENT_PRESSED) {
-        pressPt = pt;
-        dragging = true;
+        pressedNewBtn = (newBtn != nullptr && lv_event_get_target(e) == newBtn);
+        suppressNewClick = false;
+        newPressPt = pt;
+        swipe.press(int(pt.x), int(pt.y));
         return;
     }
     if (code == LV_EVENT_PRESS_LOST) {
-        dragging = false;
+        swipe.cancel();
+        pressedNewBtn = false;
         return;
     }
-    if (!dragging) return;
-    if (code == LV_EVENT_RELEASED) dragging = false;
-    if (code == LV_EVENT_PRESSING || code == LV_EVENT_RELEASED) {
-        int dx = int(pt.x - pressPt.x);
-        int dy = int(pt.y - pressPt.y);
-        int adx = dx < 0 ? -dx : dx;
-        int ady = dy < 0 ? -dy : dy;
-        if (adx < kSwipeMin && ady < kSwipeMin) return;
-        SnakeCore::Dir d = (adx >= ady)
-            ? (dx > 0 ? SnakeCore::Dir::Right : SnakeCore::Dir::Left)
-            : (dy > 0 ? SnakeCore::Dir::Down : SnakeCore::Dir::Up);
-        bool wasReady = core.state == SnakeCore::State::Ready;
-        core.queueDir(d);
-        if (wasReady && core.state == SnakeCore::State::Playing) {
-            syncOverlays();
-            if (arena) lv_obj_invalidate(arena);
+    if (code == LV_EVENT_PRESSING) {
+        games::Swipe::Dir d = swipe.move(int(pt.x), int(pt.y));
+        if (d != games::Swipe::Dir::None) {
+            if (pressedNewBtn) suppressNewClick = true;
+            applySwipeDir(d);
         }
-        pressPt = pt;
+        return;
+    }
+    if (code == LV_EVENT_RELEASED) {
+        if (pressedNewBtn && !suppressNewClick) {
+            int dx = games::Swipe::absInt(int(pt.x - newPressPt.x));
+            int dy = games::Swipe::absInt(int(pt.y - newPressPt.y));
+            if (dx >= games::Swipe::kDragMin || dy >= games::Swipe::kDragMin) {
+                suppressNewClick = true;
+                applySwipeDir(swipe.release(int(pt.x), int(pt.y)));
+            } else {
+                swipe.cancel();
+            }
+        } else {
+            applySwipeDir(swipe.release(int(pt.x), int(pt.y)));
+        }
+        pressedNewBtn = false;
     }
 }
 
@@ -281,14 +310,28 @@ void open(lv_obj_t *parent) {
     lv_obj_set_style_bg_color(parent, hex(th.body), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(parent, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_PRESSING, nullptr);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_RELEASED, nullptr);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_PRESS_LOST, nullptr);
 
     lv_obj_t *hud = makeBox(parent, 0, 0, games::kWidth, kHudH, th.panel, 0);
-    makeBox(hud, 0, kHudH - 1, games::kWidth, 1, th.line, 0);
+    lv_obj_add_flag(hud, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_t *hudLine = makeBox(hud, 0, kHudH - 1, games::kWidth, 1, th.line, 0);
+    lv_obj_clear_flag(hudLine, LV_OBJ_FLAG_CLICKABLE);
     scoreLabel = makeLabel(hud, "Score 0", &lv_font_montserrat_14, th.ink);
     lv_obj_set_pos(scoreLabel, 8, 9);
     bestLabel = makeLabel(hud, "Best 0", &lv_font_montserrat_12, th.muted);
     lv_obj_set_pos(bestLabel, 94, 11);
-    makeButton(hud, "New", 174, 4, 58, 28, false, [](lv_event_t *) { startNewGame(); });
+    newBtn = makeButton(hud, "New", 174, 4, 58, 28, false, [](lv_event_t *) {
+        if (suppressNewClick) {
+            suppressNewClick = false;
+            return;
+        }
+        startNewGame();
+    });
+    lv_obj_add_flag(newBtn, LV_OBJ_FLAG_EVENT_BUBBLE);
 
     arena = lv_obj_create(parent);
     lv_obj_remove_style_all(arena);
@@ -296,11 +339,8 @@ void open(lv_obj_t *parent) {
     lv_obj_set_size(arena, games::kWidth, games::kHeight - kHudH);
     lv_obj_clear_flag(arena, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(arena, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(arena, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_event_cb(arena, onDraw, LV_EVENT_DRAW_MAIN, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_PRESSED, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_PRESSING, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_RELEASED, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_PRESS_LOST, nullptr);
 
     startCard = makeBox(parent, 20, kHudH + 56, 200, 118, th.panel, 12);
     lv_obj_set_style_border_color(startCard, hex(th.line), 0);
@@ -338,12 +378,16 @@ void close() {
     }
     scoreLabel = nullptr;
     bestLabel = nullptr;
+    newBtn = nullptr;
     arena = nullptr;
     startCard = nullptr;
     overCard = nullptr;
     overTitle = nullptr;
     overScore = nullptr;
     overBest = nullptr;
+    swipe.cancel();
+    pressedNewBtn = false;
+    suppressNewClick = false;
 }
 
 }

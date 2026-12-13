@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 #include "PlayerConfig.h"
-#include "PlayerCore.h"
+#include "TouchCore.h"
 #include "PlayerUi.h"
 #include "WifiUpload.h"
 
@@ -39,8 +39,11 @@ static bool fingerSeen, smooth = true;
 static lv_point_t finger;
 static int opened;
 static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
-    static player::TouchHold hold(player::kTouchHoldMs);
-    const bool pressed = smooth ? hold.update(fingerSeen, clockMs) : fingerSeen;
+    static player::TouchFilter filter(player::kTouchHoldMs);
+    static player::TouchSample sample;
+    uint16_t x = finger.x, y = finger.y;
+    filter.update(&x, &y, fingerSeen, clockMs, sample);
+    const bool pressed = smooth ? filter.down() : fingerSeen;
     data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     data->point = finger;
 }
@@ -88,7 +91,7 @@ int main(int argc, char **argv) {
     lv_disp_t *disp = lv_disp_drv_register(&display);
     static lv_indev_drv_t input;
     lv_indev_drv_init(&input);
-    input.type = LV_INDEV_TYPE_POINTER; input.read_cb = readTouch; input.scroll_limit = 8;
+    input.type = LV_INDEV_TYPE_POINTER; input.read_cb = readTouch; input.scroll_limit = player::kScrollStartPx;
     lv_indev_drv_register(&input);
     lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x7C2DF2), lv_color_hex(0xC9A6FF), true, &lv_font_montserrat_14));
 
@@ -141,6 +144,11 @@ int main(int argc, char **argv) {
     drag(100, 60, 220, 3); drag(100, 60, 220, 3);
     tap(100, 110);
     expect(opened == 1, "a tap opens one song");
+    finger = {60, 110}; run(30, true); finger = {110, 112}; run(30, true); run(300, false);
+    expect(opened == 1, "a sideways swipe opens no song");
+    finger = {100, 200}; run(30, true); finger = {100, 150}; run(20, true); finger = {100, 90}; run(20, true); run(90, false);
+    tap(100, 110);
+    expect(opened == 1, "touching a gliding list only stops it");
 
     ui::openPowerMenu();
     shot("c-power-menu");
@@ -154,7 +162,7 @@ int main(int argc, char **argv) {
     ui::showTab(ui::kApps);
     shot("4-apps");
     ui::setApps({{"Chess", "2 players"}, {"Dots & Boxes", "2 players"}, {"Four in a Row", "2 players"}, {"Tic-Tac-Toe", "2 players"},
-                 {"Paddle Duel", "2 players"}, {"Flappy Note", "1 player"}, {"Snake", "1 player"}, {"Merge 2048", "1 player"}});
+                 {"Ping Pong", "2 players"}, {"Flappy Note", "1 player"}, {"Snake", "1 player"}, {"2048", "1 player"}});
     shot("b-apps-games");
     tap(60, 60);
     expect(opens == 1 && ui::appOpen(), "a tile opens its game");

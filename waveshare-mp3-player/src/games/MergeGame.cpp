@@ -1,5 +1,6 @@
 #include "MergeCore.h"
 #include "GameApi.h"
+#include "Swipe.h"
 #include "Theme.h"
 #include <stdio.h>
 #include <string.h>
@@ -16,18 +17,19 @@ constexpr int kTile = 47;
 constexpr int kBoardSize = kPad * 2 + MergeCore::kSize * kTile + (MergeCore::kSize - 1) * kGap;
 constexpr int kBoardX = (games::kWidth - kBoardSize) / 2;
 constexpr int kBoardY = (games::kHeight - kHudH - kBoardSize) / 2;
-constexpr int kSwipeRelease = 18;
-constexpr int kSwipeInstant = 36;
 
 ui::Theme th;
 MergeCore core;
+games::Swipe swipe{false};
 uint32_t bestScore = 0;
 bool newBest = false;
-lv_point_t pressPt{};
-bool tracking = false;
+bool pressedNewBtn = false;
+bool suppressNewClick = false;
+lv_point_t newPressPt{};
 
 lv_obj_t *scoreLabel = nullptr;
 lv_obj_t *bestLabel = nullptr;
+lv_obj_t *newBtn = nullptr;
 lv_obj_t *arena = nullptr;
 lv_obj_t *startCard = nullptr;
 lv_obj_t *overCard = nullptr;
@@ -104,7 +106,9 @@ void invalidateMask(uint16_t mask) {
 void startNewGame() {
     core.reset(seedRng());
     newBest = false;
-    tracking = false;
+    swipe.cancel();
+    pressedNewBtn = false;
+    suppressNewClick = false;
     syncHud();
     syncOverlays();
     if (arena) lv_obj_invalidate(arena);
@@ -219,6 +223,13 @@ void applySwipe(MergeCore::Dir d) {
     }
 }
 
+MergeCore::Dir toMergeDir(games::Swipe::Dir d) {
+    if (d == games::Swipe::Dir::Up) return MergeCore::Dir::Up;
+    if (d == games::Swipe::Dir::Down) return MergeCore::Dir::Down;
+    if (d == games::Swipe::Dir::Left) return MergeCore::Dir::Left;
+    return MergeCore::Dir::Right;
+}
+
 void onTouch(lv_event_t *e) {
     lv_event_code_t code = lv_event_get_code(e);
     lv_indev_t *in = lv_indev_get_act();
@@ -226,27 +237,42 @@ void onTouch(lv_event_t *e) {
     lv_point_t pt{};
     lv_indev_get_point(in, &pt);
     if (code == LV_EVENT_PRESSED) {
-        pressPt = pt;
-        tracking = true;
+        pressedNewBtn = (newBtn != nullptr && lv_event_get_target(e) == newBtn);
+        suppressNewClick = false;
+        newPressPt = pt;
+        swipe.press(int(pt.x), int(pt.y));
         return;
     }
     if (code == LV_EVENT_PRESS_LOST) {
-        tracking = false;
+        swipe.cancel();
+        pressedNewBtn = false;
         return;
     }
-    if (!tracking) return;
-    int dx = int(pt.x - pressPt.x);
-    int dy = int(pt.y - pressPt.y);
-    int adx = dx < 0 ? -dx : dx;
-    int ady = dy < 0 ? -dy : dy;
-    int thresh = (code == LV_EVENT_PRESSING) ? kSwipeInstant : kSwipeRelease;
-    if (code == LV_EVENT_RELEASED) tracking = false;
-    if (adx < thresh && ady < thresh) return;
-    tracking = false;
-    MergeCore::Dir d = (adx >= ady)
-        ? (dx > 0 ? MergeCore::Dir::Right : MergeCore::Dir::Left)
-        : (dy > 0 ? MergeCore::Dir::Down : MergeCore::Dir::Up);
-    applySwipe(d);
+    if (code == LV_EVENT_PRESSING) {
+        games::Swipe::Dir d = swipe.move(int(pt.x), int(pt.y));
+        if (d != games::Swipe::Dir::None) {
+            if (pressedNewBtn) suppressNewClick = true;
+            applySwipe(toMergeDir(d));
+        }
+        return;
+    }
+    if (code == LV_EVENT_RELEASED) {
+        if (pressedNewBtn && !suppressNewClick) {
+            int dx = games::Swipe::absInt(int(pt.x - newPressPt.x));
+            int dy = games::Swipe::absInt(int(pt.y - newPressPt.y));
+            if (dx >= games::Swipe::kDragMin || dy >= games::Swipe::kDragMin) {
+                suppressNewClick = true;
+                games::Swipe::Dir d = swipe.release(int(pt.x), int(pt.y));
+                if (d != games::Swipe::Dir::None) applySwipe(toMergeDir(d));
+            } else {
+                swipe.cancel();
+            }
+        } else {
+            games::Swipe::Dir d = swipe.release(int(pt.x), int(pt.y));
+            if (d != games::Swipe::Dir::None) applySwipe(toMergeDir(d));
+        }
+        pressedNewBtn = false;
+    }
 }
 
 lv_obj_t *makeBox(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int r) {
@@ -285,14 +311,28 @@ void open(lv_obj_t *parent) {
     lv_obj_set_style_bg_color(parent, hex(th.body), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     lv_obj_clear_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(parent, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_PRESSING, nullptr);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_RELEASED, nullptr);
+    lv_obj_add_event_cb(parent, onTouch, LV_EVENT_PRESS_LOST, nullptr);
 
     lv_obj_t *hud = makeBox(parent, 0, 0, games::kWidth, kHudH, th.panel, 0);
-    makeBox(hud, 0, kHudH - 1, games::kWidth, 1, th.line, 0);
+    lv_obj_add_flag(hud, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_t *hudLine = makeBox(hud, 0, kHudH - 1, games::kWidth, 1, th.line, 0);
+    lv_obj_clear_flag(hudLine, LV_OBJ_FLAG_CLICKABLE);
     scoreLabel = makeLabel(hud, "Score 0", &lv_font_montserrat_14, th.ink);
     lv_obj_set_pos(scoreLabel, 8, 9);
     bestLabel = makeLabel(hud, "Best 0", &lv_font_montserrat_12, th.muted);
     lv_obj_set_pos(bestLabel, 94, 11);
-    makeButton(hud, "New", 174, 4, 58, 28, false, [](lv_event_t *) { startNewGame(); });
+    newBtn = makeButton(hud, "New", 174, 4, 58, 28, false, [](lv_event_t *) {
+        if (suppressNewClick) {
+            suppressNewClick = false;
+            return;
+        }
+        startNewGame();
+    });
+    lv_obj_add_flag(newBtn, LV_OBJ_FLAG_EVENT_BUBBLE);
 
     arena = lv_obj_create(parent);
     lv_obj_remove_style_all(arena);
@@ -300,17 +340,14 @@ void open(lv_obj_t *parent) {
     lv_obj_set_size(arena, games::kWidth, games::kHeight - kHudH);
     lv_obj_clear_flag(arena, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(arena, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(arena, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_event_cb(arena, onDraw, LV_EVENT_DRAW_MAIN, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_PRESSED, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_PRESSING, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_RELEASED, nullptr);
-    lv_obj_add_event_cb(arena, onTouch, LV_EVENT_PRESS_LOST, nullptr);
 
     startCard = makeBox(parent, 16, kHudH + 56, 208, 118, th.panel, 12);
     lv_obj_set_style_border_color(startCard, hex(th.line), 0);
     lv_obj_set_style_border_width(startCard, 2, 0);
     lv_obj_clear_flag(startCard, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *stTitle = makeLabel(startCard, "MERGE 2048", &lv_font_montserrat_16, th.hi);
+    lv_obj_t *stTitle = makeLabel(startCard, "2048", &lv_font_montserrat_16, th.hi);
     lv_obj_align(stTitle, LV_ALIGN_TOP_MID, 0, 14);
     lv_obj_t *stRule = makeLabel(startCard, "Swipe to merge matching tiles.", &lv_font_montserrat_12, th.ink);
     lv_obj_align(stRule, LV_ALIGN_TOP_MID, 0, 42);
@@ -342,6 +379,7 @@ void open(lv_obj_t *parent) {
 void close() {
     scoreLabel = nullptr;
     bestLabel = nullptr;
+    newBtn = nullptr;
     arena = nullptr;
     startCard = nullptr;
     overCard = nullptr;
@@ -349,12 +387,15 @@ void close() {
     overScore = nullptr;
     overBest = nullptr;
     keepBtn = nullptr;
+    swipe.cancel();
+    pressedNewBtn = false;
+    suppressNewClick = false;
 }
 
 }
 
 namespace games {
 
-extern const App kMergeApp = {"merge", "Merge 2048", "1 player", open, close};
+extern const App kMergeApp = {"merge", "2048", "1 player", open, close};
 
 }

@@ -4,6 +4,7 @@
 #include "PlaybackCore.h"
 #include "BatteryCore.h"
 #include "SettingsCore.h"
+#include "TouchCore.h"
 #include "BatchedI2S.h"
 #include "vendor/Display_ST7789.h"
 #include <algorithm>
@@ -375,13 +376,16 @@ static void testSettings() {
     check(!parseUpdate("version=1.0.1\nsize=1404141\nsha256=XYZ").valid(0x300000) && !parseUpdate("").valid(0x300000),"damaged update file refused");
 }
 static void testTouch() {
-    player::TouchHold hold(60);
-    check(!hold.update(false,0) && hold.update(true,10),"press starts at once");
-    for(uint32_t t=25;t<400;t+=15) check(hold.update((t/15)%3==0,t),"dropped samples do not end a drag");
-    hold.update(true,400);
-    check(hold.update(false,459) && !hold.update(false,460),"release after a short quiet time");
-    player::TouchHold wrap(60); wrap.update(true,UINT32_MAX-10);
-    check(wrap.update(false,20) && !wrap.update(false,60),"touch hold handles millis wrap");
+    player::TouchFilter filter(45);
+    player::TouchSample out;
+    uint16_t x[2]={100,500}, y[2]={50,400};
+    check(!filter.update(x,y,0,0,out) && !filter.down(),"no finger, no sample");
+    check(filter.update(x,y,2,10,out) && out.count==2 && out.points[0].x==100 && out.points[1].x==239 && out.points[1].y==319,"press with clamped edges");
+    check(!filter.update(x,y,0,50,out) && filter.down(),"a missed report is not a release");
+    y[0]=80; check(filter.update(x,y,1,54,out) && out.points[0].y==80,"movement continues after a missed report");
+    check(!filter.update(x,y,0,98,out) && filter.update(x,y,0,99,out) && out.count==0 && !filter.down(),"one release after the hold time");
+    check(!filter.update(x,y,0,200,out),"release is reported once");
+    check(filter.update(x,y,1,UINT32_MAX-5,out) && !filter.update(x,y,0,20,out) && filter.update(x,y,0,40,out),"clock wrap");
 }
 int main() {
     testPolicy(); testTags(); testReadAhead(); testBatch(); testPcm(); testVolume(); testActualAudioOutput(); testActualLcd(); testTransfer(); testButtons();

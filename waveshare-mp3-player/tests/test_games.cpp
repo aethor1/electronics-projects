@@ -182,38 +182,108 @@ static void testTicTac() {
 
 static void testPong() {
     using games::pong::Game;
+    constexpr int pixel = Game::kScale;
     Game game;
-    game.movePaddle(0, -200);
-    game.movePaddle(1, 900);
-    CHECK(game.paddle[0] == Game::kLeft + Game::kPaddleHalf);
-    CHECK(game.paddle[1] == Game::kRight - Game::kPaddleHalf);
-    game.wait = 0;
-    game.x = Game::kRight - Game::kBallRadius;
+    CHECK(game.dy == 90 && game.speed == 90);
+    const int initialY = game.y;
     game.step();
-    CHECK(game.dx < 0 && game.x < Game::kRight - Game::kBallRadius);
-    for (int side : {0, 1}) {
-        game = {};
-        game.wait = 0;
-        game.dy = side ? -3 : 3;
-        game.y = side ? Game::kTopPaddle + Game::kPaddleHeight + Game::kBallRadius + 1 :
-                        Game::kBottomPaddle - Game::kBallRadius - 2;
+    CHECK(game.y == initialY);
+    game.wait = 0;
+    game.step();
+    CHECK(game.y == initialY + 90 * Game::kStepMs && game.y % pixel != 0);
+    game.x = (Game::kRight - Game::kBallRadius) * pixel;
+    game.step();
+    CHECK(game.dx < 0 && game.x < (Game::kRight - Game::kBallRadius) * pixel);
+
+    int previous = game.speed;
+    for (int hit = 0; hit < 30; ++hit) {
+        const int side = hit % 2;
+        game.x = game.paddle[side] * pixel;
+        game.y = Game::face(side) * pixel + (side ? 1 : -1);
         game.step();
-        CHECK((game.dy > 0) == (side == 1) && game.score[0] + game.score[1] == 0);
+        CHECK((game.dy > 0) == (side == 1) && game.dx == 0);
+        CHECK(game.speed == std::min(Game::kMaxSpeed, (previous * 105 + 50) / 100));
+        CHECK(std::abs(game.dy) == game.speed);
+        previous = game.speed;
     }
+    CHECK(game.speed == Game::kMaxSpeed && Game::kMaxSpeed == 230);
+
+    for (int side : {0, 1}) {
+        int previousDx = -Game::kMaxSpeed;
+        for (int offset : {-30, -15, 0, 15, 30}) {
+            game.x = (game.paddle[side] + offset) * pixel;
+            game.y = (Game::face(side) + (side ? 3 : -3)) * pixel;
+            game.dx = 0;
+            game.dy = side ? -Game::kMaxSpeed : Game::kMaxSpeed;
+            game.step();
+            CHECK(game.y == Game::face(side) * pixel && (game.dy > 0) == (side == 1));
+            CHECK(game.dx > previousDx && std::abs(game.dy) > std::abs(game.dx));
+            CHECK(game.dx * game.dx + game.dy * game.dy <= Game::kMaxSpeed * Game::kMaxSpeed);
+            previousDx = game.dx;
+        }
+    }
+
+    game.x = (game.paddle[0] + Game::kPaddleHalf + Game::kBallRadius) * pixel - 500;
+    game.y = Game::face(0) * pixel - 100;
+    game.dx = 100;
+    game.dy = 200;
+    game.step();
+    CHECK(game.dy < 0 && game.y == Game::face(0) * pixel);
+    game.x = (game.paddle[0] + Game::kPaddleHalf + Game::kBallRadius) * pixel + 500;
+    game.y = Game::face(0) * pixel - 100;
+    game.dx = -100;
+    game.dy = 200;
+    game.step();
+    CHECK(game.dy == 200 && game.y > Game::face(0) * pixel);
 
     for (int side : {0, 1}) {
         game = {};
         for (int point = 1; point <= Game::kGoal; ++point) {
             game.wait = 0;
-            game.y = side ? Game::kBottom - Game::kBallRadius : Game::kTop + Game::kBallRadius;
-            game.dy = side ? 3 : -3;
+            game.speed = Game::kMaxSpeed;
+            game.y = (side ? Game::kBottom - Game::kBallRadius : Game::kTop + Game::kBallRadius) * pixel;
+            game.dy = side ? Game::kMaxSpeed : -Game::kMaxSpeed;
             game.step();
             CHECK(game.score[side] == point && game.winner == (point == Game::kGoal ? side + 1 : 0));
+            CHECK(game.speed == 90 && std::abs(game.dy) == 90 && game.wait > 0);
+            CHECK(game.ballX() == 120 && game.ballY() == Game::kHeight / 2);
         }
         game.step();
         CHECK(game.score[side] == Game::kGoal);
     }
-    puts("pong ok");
+
+    using games::pong::Point;
+    games::pong::Touches fingers;
+    game = {};
+    constexpr int top = Game::kStripHeight - 1, bottom = Game::kHeight - Game::kStripHeight;
+    static_assert(Game::kStripHeight >= 44 && top < Game::kTop && bottom > Game::kBottom);
+    auto touch = [&](Point point) { fingers.update(game, &point, 1); };
+    auto pair = [&](Point a, Point b) {
+        const Point points[]{a, b};
+        fingers.update(game, points, 2);
+    };
+    auto checkPaddles = [&](int bottomX, int topX) {
+        CHECK(game.paddle[0] == bottomX && game.paddle[1] == topX);
+    };
+    touch({72, Game::kHeight / 2});
+    touch({73, bottom});
+    checkPaddles(120, 120);
+    pair({173, top}, {74, bottom});
+    checkPaddles(120, 173);
+    touch({170, top + 2});
+    checkPaddles(120, 170);
+    pair({Game::kMinPaddle, bottom}, {166, top + 3});
+    checkPaddles(Game::kMinPaddle, 166);
+    pair({165, top + 4}, {Game::kMaxPaddle, bottom - 2});
+    checkPaddles(Game::kMaxPaddle, 165);
+    pair({Game::kMaxPaddle, top}, {Game::kMaxPaddle - 1, bottom - 3});
+    checkPaddles(Game::kMaxPaddle - 1, Game::kMaxPaddle);
+    pair({Game::kMaxPaddle - 2, bottom}, {Game::kMinPaddle, top});
+    checkPaddles(Game::kMaxPaddle - 2, Game::kMinPaddle);
+    fingers.update(game, nullptr, 0);
+    pair({2, 0}, {Game::kWidth - 3, Game::kHeight - 1});
+    checkPaddles(Game::kMaxPaddle, Game::kMinPaddle);
+    puts("ping pong ok");
 }
 
 int main() {

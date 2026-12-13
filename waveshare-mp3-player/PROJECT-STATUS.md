@@ -38,7 +38,7 @@ Branch `feature/wifi-usb-upload` is draft PR #1. `main` is still the known-good 
 
 | Item | For | Blocking? |
 | --- | --- | --- |
-| 150 kΩ SMD for R7, in R7's package size (check 0402 vs 0603 first) | Charge current from 2 A (stock 82 kΩ) down to ~1.2 A (pack max ~1.5 A) | Yes, before connecting the pack and USB-C together |
+| 150 kΩ SMD for R7, in R7's package size (check 0402 vs 0603 first) | Charge current from 2 A (stock 82 kΩ) down to ~1.2 A (cell max 3 A, 1.25 mm plug typically rated 1 A) | Yes, before connecting the pack and USB-C together |
 | 2× 16–33 Ω through-hole, 1/4 W | Dummy loads for the audio check before the first listen | Nice to have; AC volts at the jack works without them |
 | A Mac to borrow | Building the Mac app | Only for the Mac app |
 | Filament and calipers | Enclosure | Only for the case |
@@ -71,7 +71,7 @@ Speaker wire B -> jack sleeve (isolated from board GND)
    - Test `/Player/settings.txt` (theme colours, queue, Delete song, games in Apps) and card firmware updates (`/Player/update.bin` + `update.txt`).
    - On battery only (after checking polarity): hold `BAT_PWR` to turn on, let go, and the player should stay on.
    - `BAT_PWR` one click = sleep (turns itself fully off after 8 hours asleep, or at once if the battery is low). Hold 1 s = menu with Sleep, Power off, Restart. After power off, hold it to turn on. Compare the battery % with a multimeter.
-6. **Swap R7 before charging:** the pack's listing gives about 1.5 A maximum, and the board charges at up to 2 A with stock R7 (82 kΩ). Change R7 from 82 kΩ to 150 kΩ (about 1.2 A) **before connecting the pack and USB-C together**. Check plug polarity with a meter first (red on J1 pin 1).
+6. **Swap R7 before charging:** the cell's spec sheet (LP103665, 3000 mAh, 4.2 V full, 3.0 V empty) allows charging at 1C = 3 A, so the stock 2 A is fine for the cell. The weak points are the 1.25 mm plug ([JST GH is rated 1.0 A](https://www.mouser.com/datasheet/2/564/eGH-3476810.pdf); this plug's exact make is unknown), the seller's note of about 1.5 A operating current, and the board's 1.9 A coil. Change R7 from 82 kΩ to 150 kΩ (about 1.2 A) **before connecting the pack and USB-C together**. Check plug polarity with a meter first (red on J1 pin 1).
 7. **Earbuds (mono, bridged speaker output).**
    - Firmware: flash the `earbuds` build first (starts at 65% volume the first time, then remembers her level). The speaker build is about 13x (22 dB) louder at full volume and is not safe in ears.
    - Wiring: speaker cable wire A → jack tip + ring, wire B → sleeve. The sleeve must not touch board ground.
@@ -92,5 +92,5 @@ Speaker wire B -> jack sleeve (isolated from board GND)
 | The upload page still won't load | Use the `http_requests` counter (above). Try a different phone and plain `http://` |
 | The COM port disappears after USB mode | Unplug and replug. If it still won't come back, hold BOOT and tap RESET |
 | The amp sounds weak or distorted on battery | It's below its recommended 4.5 V there. Keep the volume lower |
-| The pack and USB-C are connected before R7 is changed | Don't: stock 82 kΩ charges up to 2 A while the pack max is ~1.5 A. Swap R7 to 150 kΩ (~1.2 A) first |
+| The pack and USB-C are connected before R7 is changed | The cell allows it, but the thin plug may heat up at 2 A. Unplug USB-C and swap R7 to 150 kΩ (~1.2 A) first |
 | No Mac is available | Phone/Safari upload and USB drive mode still work without the app |

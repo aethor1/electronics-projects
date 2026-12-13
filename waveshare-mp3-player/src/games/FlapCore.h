@@ -32,6 +32,13 @@ struct FlapCore {
     static constexpr int kSpeedStart = 34;
     static constexpr int kSpeedMax = 60;
     static constexpr uint32_t kStepMs = 33;
+    static constexpr int kMaxCatchUpSteps = 2;
+
+    static int stepsForElapsed(uint32_t elapsedMs) {
+        if (elapsedMs < kStepMs) return 0;
+        uint32_t n = elapsedMs / kStepMs;
+        return n > uint32_t(kMaxCatchUpSteps) ? kMaxCatchUpSteps : int(n);
+    }
 
     enum class State : uint8_t { Ready, Playing, Over };
 

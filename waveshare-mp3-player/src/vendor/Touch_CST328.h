@@ -52,7 +52,7 @@
 #define ONLOW_WE  0x0C
 #define ONHIGH_WE 0x0D
 
-#define interrupt RISING
+#define interrupt FALLING
 
 extern volatile uint8_t Touch_interrupts;
 bool Touch_ConsumeInterrupt();

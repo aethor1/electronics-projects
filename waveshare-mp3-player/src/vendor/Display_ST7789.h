@@ -9,7 +9,7 @@
 #define LCD_WIDTH   240 //LCD width
 #define LCD_HEIGHT  320 //LCD height
 
-#define SPIFreq                        20000000 // Conservative clock for verified LCD transfer.
+#define SPIFreq                        40000000
 #define EXAMPLE_PIN_NUM_MISO           -1
 #define EXAMPLE_PIN_NUM_MOSI           45
 #define EXAMPLE_PIN_NUM_SCLK           40

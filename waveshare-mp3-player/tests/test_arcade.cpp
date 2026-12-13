@@ -1,6 +1,7 @@
 #include "games/FlapCore.h"
 #include "games/MergeCore.h"
 #include "games/SnakeCore.h"
+#include "games/Swipe.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -68,6 +69,13 @@ void testFlap() {
     f.flap();
     for (int i = 0; i < 120 && f.state == games::FlapCore::State::Playing; ++i) f.step();
     CHECK(f.state == games::FlapCore::State::Over);
+
+    CHECK(games::FlapCore::stepsForElapsed(0) == 0);
+    CHECK(games::FlapCore::stepsForElapsed(32) == 0);
+    CHECK(games::FlapCore::stepsForElapsed(33) == 1);
+    CHECK(games::FlapCore::stepsForElapsed(65) == 1);
+    CHECK(games::FlapCore::stepsForElapsed(66) == 2);
+    CHECK(games::FlapCore::stepsForElapsed(300) == 2);
     printf("flap ok\n");
 }
 
@@ -135,6 +143,75 @@ void testSnake() {
     s.food = games::SnakeCore::cellOf(0, 0);
     auto rWin = s.step();
     CHECK(rWin.ate && s.state == games::SnakeCore::State::Won);
+
+    s.reset(88);
+    s.start();
+    CHECK(s.queueDir(games::SnakeCore::Dir::Up));
+    CHECK(s.queueDir(games::SnakeCore::Dir::Left));
+    CHECK(!s.queueDir(games::SnakeCore::Dir::Down));
+    CHECK(s.pendingCount == 2);
+    s.step();
+    CHECK(s.dir == games::SnakeCore::Dir::Up);
+    s.step();
+    CHECK(s.dir == games::SnakeCore::Dir::Left);
+    CHECK(s.state == games::SnakeCore::State::Playing);
+
+    s.reset(99);
+    s.start();
+    s.food = games::SnakeCore::cellOf(0, 0);
+    games::Swipe cont{true};
+    int cx = 120;
+    int cy = 120;
+    cont.press(cx, cy);
+    const int dxs[8] = {0, -16, 0, 16, 0, -16, 0, 16};
+    const int dys[8] = {-16, 0, 16, 0, -16, 0, 16, 0};
+    const games::SnakeCore::Dir expected[8] = {
+        games::SnakeCore::Dir::Up,
+        games::SnakeCore::Dir::Left,
+        games::SnakeCore::Dir::Down,
+        games::SnakeCore::Dir::Right,
+        games::SnakeCore::Dir::Up,
+        games::SnakeCore::Dir::Left,
+        games::SnakeCore::Dir::Down,
+        games::SnakeCore::Dir::Right
+    };
+    for (int i = 0; i < 8; ++i) {
+        cx += dxs[i];
+        cy += dys[i];
+        auto sd = cont.move(cx, cy);
+        CHECK(sd != games::Swipe::Dir::None);
+        games::SnakeCore::Dir mapped =
+            sd == games::Swipe::Dir::Up ? games::SnakeCore::Dir::Up :
+            sd == games::Swipe::Dir::Down ? games::SnakeCore::Dir::Down :
+            sd == games::Swipe::Dir::Left ? games::SnakeCore::Dir::Left :
+            games::SnakeCore::Dir::Right;
+        CHECK(mapped == expected[i]);
+        CHECK(s.queueDir(mapped));
+        auto r = s.step();
+        CHECK(r.moved);
+        CHECK(s.dir == expected[i]);
+        CHECK(s.state == games::SnakeCore::State::Playing);
+    }
+    cont.release(cx, cy);
+
+    s.reset(101);
+    s.start();
+    s.food = games::SnakeCore::cellOf(0, 0);
+    for (int i = 0; i < 8; ++i) {
+        cont.press(120, 120);
+        auto sd = cont.move(120 + dxs[i], 120 + dys[i]);
+        CHECK(sd != games::Swipe::Dir::None);
+        CHECK(cont.release(120 + dxs[i], 120 + dys[i]) == games::Swipe::Dir::None);
+        games::SnakeCore::Dir mapped =
+            sd == games::Swipe::Dir::Up ? games::SnakeCore::Dir::Up :
+            sd == games::Swipe::Dir::Down ? games::SnakeCore::Dir::Down :
+            sd == games::Swipe::Dir::Left ? games::SnakeCore::Dir::Left :
+            games::SnakeCore::Dir::Right;
+        CHECK(s.queueDir(mapped));
+        auto r = s.step();
+        CHECK(r.moved);
+        CHECK(s.dir == expected[i]);
+    }
     printf("snake ok\n");
 }
 
@@ -206,12 +283,106 @@ void testMerge() {
     printf("merge ok\n");
 }
 
+void testSwipe() {
+    using Dir = games::Swipe::Dir;
+    games::Swipe sw{false};
+
+    sw.press(100, 100);
+    CHECK(sw.move(111, 100) == Dir::None);
+    CHECK(sw.move(112, 100) == Dir::Right);
+    CHECK(sw.move(140, 100) == Dir::None);
+    CHECK(sw.release(150, 100) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.move(88, 101) == Dir::Left);
+    CHECK(sw.release(80, 101) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.move(101, 88) == Dir::Up);
+    CHECK(sw.release(101, 80) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.move(99, 112) == Dir::Down);
+    CHECK(sw.release(99, 120) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.move(112, 111) == Dir::None);
+    CHECK(sw.move(118, 117) == Dir::None);
+    CHECK(sw.move(123, 122) == Dir::None);
+    CHECK(sw.move(124, 121) == Dir::Right);
+    CHECK(sw.release(124, 121) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.move(112, 112) == Dir::None);
+    CHECK(sw.move(113, 120) == Dir::Down);
+
+    sw.press(100, 100);
+    CHECK(sw.move(114, 113) == Dir::None);
+    CHECK(sw.release(115, 112) == Dir::Right);
+
+    sw.press(100, 100);
+    CHECK(sw.move(105, 95) == Dir::None);
+    CHECK(sw.move(110, 91) == Dir::None);
+    CHECK(sw.move(116, 94) == Dir::Right);
+
+    sw.press(100, 100);
+    CHECK(sw.move(95, 106) == Dir::None);
+    CHECK(sw.move(90, 109) == Dir::None);
+    CHECK(sw.move(85, 106) == Dir::Left);
+
+    sw.press(100, 100);
+    CHECK(sw.move(104, 97) == Dir::None);
+    CHECK(sw.move(97, 103) == Dir::None);
+    CHECK(sw.move(102, 99) == Dir::None);
+    CHECK(sw.release(103, 98) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.move(104, 104) == Dir::None);
+    CHECK(sw.move(96, 108) == Dir::None);
+    CHECK(sw.move(103, 113) == Dir::Down);
+
+    sw.press(100, 100);
+    CHECK(sw.release(106, 100) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.release(107, 100) == Dir::Right);
+    sw.press(100, 100);
+    CHECK(sw.release(93, 101) == Dir::Left);
+    sw.press(100, 100);
+    CHECK(sw.release(100, 93) == Dir::Up);
+    sw.press(100, 100);
+    CHECK(sw.release(101, 107) == Dir::Down);
+
+    sw.press(100, 100);
+    CHECK(sw.move(140, 106) == Dir::Right);
+    CHECK(sw.release(140, 106) == Dir::None);
+
+    sw.press(100, 100);
+    CHECK(sw.move(100, 62) == Dir::Up);
+    CHECK(sw.release(102, 58) == Dir::None);
+
+    sw.press(100, 100);
+    sw.cancel();
+    CHECK(sw.move(150, 100) == Dir::None);
+    CHECK(sw.release(150, 100) == Dir::None);
+
+    games::Swipe cont{true};
+    cont.press(100, 100);
+    CHECK(cont.move(114, 102) == Dir::Right);
+    CHECK(cont.move(116, 116) == Dir::Down);
+    CHECK(cont.move(102, 118) == Dir::Left);
+    CHECK(cont.move(100, 104) == Dir::Up);
+    CHECK(cont.release(100, 104) == Dir::None);
+    printf("swipe ok\n");
+}
+
 }
 
 int main() {
     testFlap();
     testSnake();
     testMerge();
+    testSwipe();
     if (failures) {
         fprintf(stderr, "%d test failure(s)\n", failures);
         return 1;

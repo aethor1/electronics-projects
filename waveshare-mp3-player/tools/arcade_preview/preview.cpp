@@ -2,6 +2,7 @@
 #include <map>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <string>
 #include "Theme.h"
 #include "games/GameApi.h"
@@ -32,8 +33,16 @@ static uint32_t rngState = 0x13572468u;
 
 static bool touchDown = false;
 static lv_point_t touchPt{0, 0};
+static bool measureFlush = false;
+static uint64_t flushPixelsTotal = 0;
+static uint64_t flushFramePixels = 0;
+static uint64_t flushPeakPixels = 0;
+static uint32_t flushFrameCount = 0;
 
 static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels) {
+    int w = area->x2 - area->x1 + 1;
+    int h = area->y2 - area->y1 + 1;
+    if (w > 0 && h > 0) flushFramePixels += uint64_t(w) * uint64_t(h);
     for (int y = area->y1; y <= area->y2; ++y) {
         for (int x = area->x1; x <= area->x2; ++x) {
             uint32_t c = lv_color_to32(*pixels++);
@@ -55,7 +64,13 @@ static void advanceMs(uint32_t ms) {
     uint32_t end = simMillis + ms;
     while (simMillis < end) {
         simMillis += 10;
+        flushFramePixels = 0;
         lv_timer_handler();
+        if (measureFlush && flushFramePixels > 0) {
+            flushPixelsTotal += flushFramePixels;
+            ++flushFrameCount;
+            if (flushFramePixels > flushPeakPixels) flushPeakPixels = flushFramePixels;
+        }
     }
 }
 
@@ -232,12 +247,36 @@ int main(int argc, char **argv) {
         lv_obj_t *c = openGameContainer(kFlapApp);
         shot("1-flap-start");
         tap(120, 150);
-        for (int i = 0; i < 6; ++i) {
-            advanceMs(500);
+        flushPixelsTotal = 0;
+        flushPeakPixels = 0;
+        flushFrameCount = 0;
+        measureFlush = true;
+        for (int i = 0; i < 5; ++i) {
+            advanceMs(450);
             tap(120, 180);
         }
         advanceMs(220);
+        measureFlush = false;
+        printf("flap_redraw frames=%u avg_px=%llu peak_px=%llu\n",
+               unsigned(flushFrameCount),
+               (unsigned long long)(flushFrameCount ? flushPixelsTotal / flushFrameCount : 0),
+               (unsigned long long)flushPeakPixels);
+        static uint8_t incrementalCopy[sizeof(frame)];
+        memcpy(incrementalCopy, frame, sizeof(frame));
         shot("2-flap-mid");
+        int diffPx = 0;
+        for (size_t i = 0; i < sizeof(frame); i += 3) {
+            if (incrementalCopy[i] != frame[i] ||
+                incrementalCopy[i + 1] != frame[i + 1] ||
+                incrementalCopy[i + 2] != frame[i + 2]) {
+                ++diffPx;
+            }
+        }
+        printf("flap_incremental_diff_px=%d\n", diffPx);
+        if (diffPx != 0) {
+            fprintf(stderr, "Flappy Note incremental redraw mismatch: %d pixels\n", diffPx);
+            exit(3);
+        }
         advanceMs(2500);
         shot("3-flap-over");
         tap(120, 218);
@@ -249,9 +288,9 @@ int main(int argc, char **argv) {
         rngState = 0x55667788u;
         lv_obj_t *c = openGameContainer(kSnakeApp);
         shot("4-snake-start");
-        swipe(120, 140, 120, 200);
+        swipe(190, 44, 190, 84);
         advanceMs(820);
-        swipe(180, 180, 100, 180);
+        swipe(120, 44, 60, 44);
         advanceMs(960);
         swipe(120, 200, 120, 140);
         advanceMs(500);

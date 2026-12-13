@@ -17,6 +17,7 @@
 #include "PlayerUi.h"
 #include "Power.h"
 #include "SettingsCore.h"
+#include "TouchCore.h"
 #include "TransferCore.h"
 #include "UsbDrive.h"
 #include "WifiUpload.h"
@@ -31,7 +32,7 @@ static constexpr char expectedHash[] = "700c4d7edc15c1d1a1fd8d69c93a7ae282ffd17c
 static uint8_t fileScratch[4096];
 static lv_indev_t *touchDevice;
 static uint16_t *screenPixels;
-static uint32_t flushCount, touchCount, lastActivity, lastTouchProbe, readyMs;
+static uint32_t flushCount, touchCount, lastActivity, readyMs;
 static bool physicalTouch, uiReady, booting=true, audioReady, scanLimited;
 static player::ScreenMode screenMode=player::ScreenMode::Awake;
 static player::WakeGesture wakeGesture;
@@ -216,8 +217,12 @@ static std::vector<size_t> installedApps;
 static const games::App *openGame;
 static String bestKey;
 static uint32_t bestValue;
-static lv_point_t touchedPoints[5];
-static size_t touchedCount;
+static QueueHandle_t touchQueue;
+static player::TouchSample touched;
+struct TouchTrace { uint32_t at; uint8_t woke, count; int16_t x, y; };
+static constexpr size_t kTraceSize=2000;
+static TouchTrace *touchTrace;
+static volatile uint32_t traced;
 static void populateBrowser(bool toTop=false);
 static size_t sourceSize() { return playingPlaylist<0 ? tracks.size() : playlists[playingPlaylist].songs.size(); }
 static int sourceTrack(size_t position) {
@@ -281,24 +286,36 @@ static void flushDisplay(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_
     LCD_addWindow(area->x1, area->y1, area->x2, area->y2, reinterpret_cast<uint16_t*>(pixels));
     ++flushCount; lv_disp_flush_ready(driver);
 }
+static void watchTouch(void *) {
+    player::TouchFilter filter(player::kTouchHoldMs);
+    player::TouchSample sample;
+    uint32_t readAt=0;
+    for(;;) {
+        ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(filter.down()?player::kTouchPollMs:screenMode==player::ScreenMode::Off?player::kTouchFallbackMs:player::kTouchIdleMs));
+        const bool interrupted=Touch_ConsumeInterrupt();
+        const uint32_t now=millis();
+        uint16_t x[5]={}, y[5]={}, strength[5]={}; uint8_t count=0;
+        if(interrupted || !filter.down() || now-readAt>=player::kTouchSilentMs) {
+            readAt=now;
+            if(!Touch_Read_Data() || !Touch_Get_XY(x,y,strength,&count,5)) count=0;
+            if(touchTrace && (interrupted || count)) {
+                touchTrace[traced%kTraceSize]={now,uint8_t(interrupted),count,int16_t(x[0]),int16_t(y[0])}; traced=traced+1;
+            }
+        }
+        if(!filter.update(x,y,count,now,sample)) continue;
+        if(!uxQueueSpacesAvailable(touchQueue)) { player::TouchSample oldest; xQueueReceive(touchQueue,&oldest,0); }
+        xQueueSend(touchQueue,&sample,0);
+        xTaskNotifyGive(uiTaskHandle);
+    }
+}
 static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
     const uint32_t now=millis();
     const bool wasOff=screenMode==player::ScreenMode::Off;
-    const bool pending=Touch_ConsumeInterrupt();
-    if (!pending && !physicalTouch && now-lastTouchProbe<player::kTouchFallbackMs) {
-        data->state=LV_INDEV_STATE_REL; return;
-    }
-    lastTouchProbe=now;
-    uint16_t x[5]={}, y[5]={}, strength[5]={}; uint8_t points=0;
-    const bool read=Touch_Read_Data();
-    static player::TouchHold hold(player::kTouchHoldMs);
     static lv_point_t lastPoint;
-    const bool touched = read && Touch_Get_XY(x, y, strength, &points, 5) && points && x[0]<240 && y[0]<320;
-    const bool pressed = hold.update(touched,now);
-    if(touched) {
-        lastPoint.x=x[0]; lastPoint.y=y[0]; touchedCount=0;
-        for(uint8_t i=0;i<points && i<5;++i) if(x[i]<240 && y[i]<320) { touchedPoints[touchedCount].x=x[i]; touchedPoints[touchedCount++].y=y[i]; }
-    } else if(!pressed) touchedCount=0;
+    xQueueReceive(touchQueue,&touched,0);
+    const bool pressed=touched.count>0;
+    if(pressed) { lastPoint.x=touched.points[0].x; lastPoint.y=touched.points[0].y; }
+    data->continue_reading=uxQueueMessagesWaiting(touchQueue)>0;
     physicalTouch=pressed;
     static bool wasPressed = false;
     if (pressed) {
@@ -316,7 +333,6 @@ static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
         if (!wasPressed) ++touchCount;
     } else data->state=LV_INDEV_STATE_REL;
     wasPressed = pressed;
-    if(touchDevice) lv_timer_set_period(touchDevice->driver->read_timer,pressed?15:player::kTouchFallbackMs);
 }
 static void updateStorage();
 static int rowTrack(size_t index) {
@@ -545,7 +561,7 @@ static void createUI() {
     // Same theme call as tools/ui_preview; PlayerUi.cpp styles everything on top of it.
     lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(ui::theme.accent),lv_color_hex(ui::theme.hi),true,&lv_font_montserrat_14));
     static lv_indev_drv_t input; lv_indev_drv_init(&input);
-    input.type=LV_INDEV_TYPE_POINTER; input.read_cb=readTouch; touchDevice=lv_indev_drv_register(&input);
+    input.type=LV_INDEV_TYPE_POINTER; input.read_cb=readTouch; input.scroll_limit=player::kScrollStartPx; touchDevice=lv_indev_drv_register(&input);
     lv_timer_set_period(input.read_timer,player::kTouchFallbackMs);
     ui::Actions actions{};
     actions.previous=[]{ userStep(-1); };
@@ -581,7 +597,7 @@ static void updateStorage() {
     ui::setStorage(info);
 }
 static void refreshPlayer() {
-    if(booting || screenMode==player::ScreenMode::Off || ui::activeTab()!=ui::kPlayer) return;
+    if(booting || screenMode==player::ScreenMode::Off || openGame || ui::activeTab()!=ui::kPlayer) return;
     const AudioState state=snapshot();
     static char oldPath[player::kMaxPath]={};
     static player::TrackNames names;
@@ -921,6 +937,15 @@ static void serialCommand(const String &line) {
             unsigned(wifi.httpRequests),unsigned(wifi.stations),state.error);
         return;
     }
+    if(line=="touch-log") {
+        const uint32_t end=traced, first=end>kTraceSize ? end-kTraceSize : 0;
+        Serial.printf("TOUCH_LOG %u\n",unsigned(end-first));
+        for(uint32_t i=first;i<end;++i) {
+            const TouchTrace &t=touchTrace[i%kTraceSize];
+            Serial.printf("%u %u %u %d %d\n",unsigned(t.at),t.woke,t.count,t.x,t.y);
+        }
+        Serial.println("TOUCH_END"); traced=0; return;
+    }
     if(line=="battery") {
         const player::BatteryModel &battery=power::battery();
         Serial.printf("BATTERY mv=%u percent=%d powered=%u full=%u usb_host=%u left_min=%u to_full_min=%u use_ma=%.0f charge_ma=%.0f\n",
@@ -994,11 +1019,18 @@ void setup() {
     games::host.loadBest=[](const char *id)->uint32_t{ return prefs.getUInt((String("g_")+id).c_str(),0); };
     games::host.saveBest=[](const char *id,uint32_t value){ bestKey=String("g_")+id; bestValue=value; };
     games::host.touchPoints=[](lv_point_t *out,size_t most)->size_t{
-        const size_t count=std::min(most,touchedCount); std::copy(touchedPoints,touchedPoints+count,out); return count;
+        const size_t count=std::min(most,size_t(touched.count));
+        for(size_t i=0;i<count;++i) { out[i].x=touched.points[i].x; out[i].y=touched.points[i].y; }
+        return count;
     };
     games::host.random=[]()->uint32_t{ return esp_random(); };
     power::begin(prefs.getFloat("use_ma",0),prefs.getFloat("charge_ma",0));
-    LCD_Init(); Touch_SetWakeTask(xTaskGetCurrentTaskHandle());
+    touchQueue=xQueueCreate(32,sizeof(player::TouchSample));
+    touchTrace=static_cast<TouchTrace*>(heap_caps_calloc(kTraceSize,sizeof(TouchTrace),MALLOC_CAP_SPIRAM));
+    LCD_Init();
+    TaskHandle_t touchTask=nullptr;
+    xTaskCreatePinnedToCore(watchTouch,"touch",4096,nullptr,3,&touchTask,1);
+    Touch_SetWakeTask(touchTask);
     Backlight_Init(); Set_Backlight(player::kBrightness);
     tracks.reserve(player::kMaxTracks);
     createUI(); // A visible UI before card scans or imports; no fixed USB wait.
@@ -1062,7 +1094,9 @@ void loop() {
         lv_indev_data_t ignored={}; readTouch(nullptr,&ignored);
     }
     if(screenMode!=player::ScreenMode::Off) {
-        if(Touch_interrupts && touchDevice) lv_timer_ready(touchDevice->driver->read_timer);
+        const bool moving=physicalTouch || lv_indev_get_scroll_obj(touchDevice);
+        lv_timer_set_period(touchDevice->driver->read_timer,moving?player::kTouchUiMs:player::kTouchFallbackMs);
+        if(uxQueueMessagesWaiting(touchQueue)) lv_timer_ready(touchDevice->driver->read_timer);
         if(millis()-refreshedAt>=player::kUiUpdateMs) { refreshedAt=millis(); refreshPlayer(); }
         lv_disp_t *display=lv_disp_get_default();
         if(display->inv_p || physicalTouch || lv_anim_count_running()) {

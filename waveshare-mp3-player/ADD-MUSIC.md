@@ -5,7 +5,7 @@
 | Area | Now |
 | --- | --- |
 | Power | GPIO7 is driven high first thing at boot, so the board stays on after `BAT_PWR` is released. One click = sleep (turns itself fully off after 8 hours asleep, or at once if the battery is low); hold 1 s = menu with Sleep, Power off, Restart. After power off, hold it to turn on |
-| Battery | GPIO8 voltage gives %, time left and time to full on the Info tab. Starts from guesses (120 mA playing, 1.5 A charging) and learns the real numbers. Shuts down after 15 s under 3.30 V |
+| Battery | GPIO8 voltage gives %, time left and time to full on the Info tab. Starts from guesses (120 mA playing, 1.2 A charging) and learns the real numbers. Shuts down after 15 s under 3.30 V |
 | Touch / scroll | Song list scrolls properly: touch reports that drop out for under 60 ms no longer count as letting go |
 | Buttons | BOOT: click = volume up, double click = next song, hold = volume down. External to GND: GPIO43 (J8 pin 9) click = volume down, double = previous; GPIO44 (J8 pin 10) click = volume up, double = next. RESET is wired to the chip's reset pin, so it always restarts and can never be a volume button |
 | Seek | Drag the bar on Now Playing. Lengths come from each song's Xing header |

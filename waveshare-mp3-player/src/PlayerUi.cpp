@@ -16,7 +16,8 @@ const uint32_t &kLcd = theme.card, &kLcdMid = theme.cardMid, &kLcdDim = theme.ca
 const uint32_t &kAccent = theme.accent, &kAccentDown = theme.accentDown, &kDanger = theme.danger;
 constexpr int kW = 240, kH = 320, kHeaderH = 26, kNavY = 272, kNavW = kW / kTabCount;
 constexpr int kListY = 40, kListH = 190, kRowH = 44, kRowPool = 6;
-constexpr uint32_t kSeekHoldMs = 500;
+constexpr uint32_t kSeekHoldMs = 500, kListStillMs = 80;
+constexpr int kTapSlopPx = 12;
 
 Actions act;
 lv_obj_t *header, *headerBattery, *pages[kTabCount], *navPills[kTabCount], *navIcons[kTabCount], *navTexts[kTabCount];
@@ -32,6 +33,9 @@ Row rows[kRowPool];
 LibraryView library;
 Tab current = kPlayer;
 bool wifiPage, userPickedQr, seeking, seekHeld;
+uint32_t listMovedAt;
+lv_point_t pressedAt;
+bool pressStoppedList;
 uint32_t seekReleasedAt, shownDurationMs;
 std::string wifiSsid, wifiPassword, wifiUrl, nestedName, sheetTitle, sheetDetail;
 
@@ -254,6 +258,11 @@ void refreshRows(bool force) {
         setHidden(row.box, false);
     }
 }
+bool cleanTap() {
+    lv_point_t now;
+    lv_indev_get_point(lv_indev_get_act(), &now);
+    return !pressStoppedList && LV_ABS(now.x - pressedAt.x) <= kTapSlopPx && LV_ABS(now.y - pressedAt.y) <= kTapSlopPx;
+}
 Row &rowOf(lv_event_t *e) { return *static_cast<Row *>(lv_event_get_user_data(e)); }
 void createLibrary(lv_obj_t *p) {
     static const int kX[] = {8, 78, 162}, kWidths[] = {64, 78, 70};
@@ -277,7 +286,7 @@ void createLibrary(lv_obj_t *p) {
     lv_obj_set_style_bg_color(list, hex(kHi), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(list, LV_OPA_60, LV_PART_SCROLLBAR);
     lv_obj_set_style_radius(list, 2, LV_PART_SCROLLBAR);
-    lv_obj_add_event_cb(list, [](lv_event_t *) { refreshRows(false); }, LV_EVENT_SCROLL, nullptr);
+    lv_obj_add_event_cb(list, [](lv_event_t *) { listMovedAt = lv_tick_get(); refreshRows(false); }, LV_EVENT_SCROLL, nullptr);
     listSpacer = lv_obj_create(list);
     lv_obj_remove_style_all(listSpacer);
     lv_obj_set_size(listSpacer, 1, 1);
@@ -285,7 +294,12 @@ void createLibrary(lv_obj_t *p) {
     for (Row &row : rows) {
         row.index = -1;
         row.box = button(list, 0, 0, kW, kRowH, kBody, kPanelHi, 0, nullptr);
+        lv_obj_add_event_cb(row.box, [](lv_event_t *) {
+            lv_indev_get_point(lv_indev_get_act(), &pressedAt);
+            pressStoppedList = lv_tick_elaps(listMovedAt) < kListStillMs;
+        }, LV_EVENT_PRESSED, nullptr);
         lv_obj_add_event_cb(row.box, [](lv_event_t *e) {
+            if (!cleanTap()) return;
             if (act.openItem && rowOf(e).index >= 0) act.openItem(size_t(rowOf(e).index));
         }, LV_EVENT_CLICKED, &row);
         lv_obj_add_event_cb(row.box, [](lv_event_t *e) {

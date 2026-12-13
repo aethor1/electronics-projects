@@ -112,8 +112,7 @@ struct SnakeCore {
             pending[pendingCount++] = next;
             return true;
         }
-        pending[1] = next;
-        return true;
+        return false;
     }
 
     SnakeStepResult step() {

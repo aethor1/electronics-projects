@@ -92,7 +92,7 @@ Earbuds are mono, wired to the bridged speaker output with the jack sleeve isola
 board ground. Flash the `earbuds` build first (starts at 65% volume the first time, then
 remembers her level): the speaker build is far too loud for ears.
 Before connecting the battery pack and USB-C together, change R7 from 82 kΩ to 150 kΩ
-(about 1.2 A, under the pack's ~1.5 A max instead of the stock 2 A) and check plug polarity
+(about 1.2 A instead of the stock 2 A: the cell allows 3 A, the thin 1.25 mm plug is the weak point) and check plug polarity
 with a meter first (red on J1 pin 1). See [PROJECT-STATUS.md](PROJECT-STATUS.md).
 
 ## Rebuild

@@ -18,6 +18,7 @@ uint32_t bestScore = 0;
 bool newBest = false;
 int prevNoteY = FlapCore::kSkyH / 2;
 int prevGateX[FlapCore::kMaxGates]{};
+uint32_t lastStepTick = 0;
 
 lv_obj_t *root = nullptr;
 lv_obj_t *scoreLabel = nullptr;
@@ -79,10 +80,40 @@ void snapshotPrev() {
 void startNewGame() {
     core.reset(seedRng());
     newBest = false;
+    lastStepTick = lv_tick_get();
+    if (loopTimer) lv_timer_reset(loopTimer);
     snapshotPrev();
     syncHud();
     syncOverlays();
     if (canvas) lv_obj_invalidate(canvas);
+}
+
+void invalidateRect(const lv_area_t &base, int x1, int y1, int x2, int y2) {
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+    if (x2 >= FlapCore::kFieldW) x2 = FlapCore::kFieldW - 1;
+    if (y2 >= FlapCore::kSkyH) y2 = FlapCore::kSkyH - 1;
+    if (x1 > x2 || y1 > y2) return;
+    lv_area_t a;
+    a.x1 = lv_coord_t(base.x1 + x1);
+    a.y1 = lv_coord_t(base.y1 + y1);
+    a.x2 = lv_coord_t(base.x1 + x2);
+    a.y2 = lv_coord_t(base.y1 + y2);
+    lv_obj_invalidate_area(canvas, &a);
+}
+
+void invalidateGateBar(const lv_area_t &base, int px, int cx, int y1, int y2) {
+    if (y2 <= y1) return;
+    int topY = y1;
+    int botY = y2 - 1;
+    int leftEnd = px + 1;
+    int rightStart = cx + FlapCore::kGateW - 2;
+    if (leftEnd + 1 >= rightStart) {
+        invalidateRect(base, cx - 2, topY, px + FlapCore::kGateW + 1, botY);
+    } else {
+        invalidateRect(base, cx - 2, topY, leftEnd, botY);
+        invalidateRect(base, rightStart, topY, px + FlapCore::kGateW + 1, botY);
+    }
 }
 
 void invalidateMoved() {
@@ -90,31 +121,25 @@ void invalidateMoved() {
     lv_area_t base;
     lv_obj_get_coords(canvas, &base);
     int ny = core.notePxY();
-    int topY = (prevNoteY < ny ? prevNoteY : ny) - 24;
-    int botY = (prevNoteY > ny ? prevNoteY : ny) + 12;
-    if (topY < 0) topY = 0;
-    if (botY >= FlapCore::kSkyH) botY = FlapCore::kSkyH - 1;
-    lv_area_t noteArea;
-    noteArea.x1 = lv_coord_t(base.x1 + FlapCore::kNoteX - 14);
-    noteArea.x2 = lv_coord_t(base.x1 + FlapCore::kNoteX + 18);
-    noteArea.y1 = lv_coord_t(base.y1 + topY);
-    noteArea.y2 = lv_coord_t(base.y1 + botY);
-    lv_obj_invalidate_area(canvas, &noteArea);
+    if (ny != prevNoteY) {
+        int topY = (prevNoteY < ny ? prevNoteY : ny) - 20;
+        int botY = (prevNoteY > ny ? prevNoteY : ny) + 8;
+        invalidateRect(base, FlapCore::kNoteX - 10, topY, FlapCore::kNoteX + 16, botY);
+    }
 
     for (int i = 0; i < FlapCore::kMaxGates; ++i) {
         int cx = int(core.gates[i].x / FlapCore::kScale);
         int px = prevGateX[i];
-        int x1 = (cx < px ? cx : px) - 2;
-        int x2 = (cx > px ? cx : px) + FlapCore::kGateW + 2;
-        if (x2 < 0 || x1 >= FlapCore::kFieldW) continue;
-        if (x1 < 0) x1 = 0;
-        if (x2 >= FlapCore::kFieldW) x2 = FlapCore::kFieldW - 1;
-        lv_area_t gateArea;
-        gateArea.x1 = lv_coord_t(base.x1 + x1);
-        gateArea.x2 = lv_coord_t(base.x1 + x2);
-        gateArea.y1 = base.y1;
-        gateArea.y2 = lv_coord_t(base.y1 + FlapCore::kSkyH - 1);
-        lv_obj_invalidate_area(canvas, &gateArea);
+        if (cx == px) continue;
+        if (cx > px) {
+            invalidateRect(base, px - 2, 0, px + FlapCore::kGateW + 1, FlapCore::kSkyH - 1);
+            invalidateRect(base, cx - 2, 0, cx + FlapCore::kGateW + 1, FlapCore::kSkyH - 1);
+            continue;
+        }
+        int topH = core.gates[i].gapY - core.gates[i].gapH / 2;
+        int botY = core.gates[i].gapY + core.gates[i].gapH / 2;
+        invalidateGateBar(base, px, cx, 0, topH);
+        invalidateGateBar(base, px, cx, botY, FlapCore::kSkyH);
     }
 }
 
@@ -127,7 +152,7 @@ void drawGateBar(lv_draw_ctx_t *ctx, int ox, int oy, int x, int y1, int y2, bool
     dsc.border_color = hex(th.hi);
     dsc.border_width = 2;
     dsc.border_opa = LV_OPA_COVER;
-    dsc.radius = 4;
+    dsc.radius = 0;
 
     lv_area_t body;
     body.x1 = lv_coord_t(ox + x);
@@ -140,11 +165,11 @@ void drawGateBar(lv_draw_ctx_t *ctx, int ox, int oy, int x, int y1, int y2, bool
     lv_draw_rect_dsc_init(&seg);
     seg.bg_color = hex(th.cardMid);
     seg.bg_opa = LV_OPA_COVER;
-    seg.radius = 1;
+    seg.radius = 0;
     for (int sy = y1 + 8; sy + 4 < y2 - 8; sy += 10) {
         lv_area_t s;
-        s.x1 = lv_coord_t(ox + x + 5);
-        s.x2 = lv_coord_t(ox + x + FlapCore::kGateW - 6);
+        s.x1 = lv_coord_t(ox + x + 2);
+        s.x2 = lv_coord_t(ox + x + FlapCore::kGateW - 3);
         s.y1 = lv_coord_t(oy + sy);
         s.y2 = lv_coord_t(oy + sy + 3);
         lv_draw_rect(ctx, &seg, &s);
@@ -156,7 +181,7 @@ void drawGateBar(lv_draw_ctx_t *ctx, int ox, int oy, int x, int y1, int y2, bool
     cap.bg_opa = LV_OPA_COVER;
     cap.border_color = hex(th.ink);
     cap.border_width = 1;
-    cap.radius = 3;
+    cap.radius = 2;
     lv_area_t ca;
     ca.x1 = lv_coord_t(ox + x - 2);
     ca.x2 = lv_coord_t(ox + x + FlapCore::kGateW + 1);
@@ -234,6 +259,7 @@ void drawNote(lv_draw_ctx_t *ctx, int ox, int oy, int cx, int cy) {
 
 void onDraw(lv_event_t *e) {
     lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+    const lv_area_t *clip = ctx->clip_area;
     lv_area_t base;
     lv_obj_get_coords(canvas, &base);
     int ox = base.x1;
@@ -251,6 +277,7 @@ void onDraw(lv_event_t *e) {
     staff.bg_opa = LV_OPA_COVER;
     for (int i = 0; i < 5; ++i) {
         int sy = oy + 68 + i * 24;
+        if (clip && (sy + 1 < clip->y1 || sy > clip->y2)) continue;
         lv_area_t ln{lv_coord_t(ox), lv_coord_t(sy), lv_coord_t(ox + FlapCore::kFieldW - 1), lv_coord_t(sy + 1)};
         lv_draw_rect(ctx, &staff, &ln);
     }
@@ -258,36 +285,45 @@ void onDraw(lv_event_t *e) {
     for (int i = 0; i < FlapCore::kMaxGates; ++i) {
         int gx = int(core.gates[i].x / FlapCore::kScale);
         if (gx + FlapCore::kGateW < -4 || gx > FlapCore::kFieldW + 4) continue;
+        if (clip && (ox + gx + FlapCore::kGateW + 1 < clip->x1 || ox + gx - 2 > clip->x2)) continue;
         int topH = core.gates[i].gapY - core.gates[i].gapH / 2;
         int botY = core.gates[i].gapY + core.gates[i].gapH / 2;
-        drawGateBar(ctx, ox, oy, gx, 0, topH, true);
-        drawGateBar(ctx, ox, oy, gx, botY, FlapCore::kSkyH, false);
+        if (!clip || oy + topH - 1 >= clip->y1) drawGateBar(ctx, ox, oy, gx, 0, topH, true);
+        if (!clip || oy + botY <= clip->y2) drawGateBar(ctx, ox, oy, gx, botY, FlapCore::kSkyH, false);
     }
 
-    lv_draw_rect_dsc_t gnd;
-    lv_draw_rect_dsc_init(&gnd);
-    gnd.bg_color = hex(th.panel);
-    gnd.bg_opa = LV_OPA_COVER;
-    lv_area_t ga{lv_coord_t(ox), lv_coord_t(oy + FlapCore::kSkyH),
-                 lv_coord_t(ox + FlapCore::kFieldW - 1), lv_coord_t(oy + FlapCore::kFieldH - 1)};
-    lv_draw_rect(ctx, &gnd, &ga);
+    if (!clip || oy + FlapCore::kSkyH <= clip->y2) {
+        lv_draw_rect_dsc_t gnd;
+        lv_draw_rect_dsc_init(&gnd);
+        gnd.bg_color = hex(th.panel);
+        gnd.bg_opa = LV_OPA_COVER;
+        lv_area_t ga{lv_coord_t(ox), lv_coord_t(oy + FlapCore::kSkyH),
+                     lv_coord_t(ox + FlapCore::kFieldW - 1), lv_coord_t(oy + FlapCore::kFieldH - 1)};
+        lv_draw_rect(ctx, &gnd, &ga);
 
-    lv_draw_rect_dsc_t topLine;
-    lv_draw_rect_dsc_init(&topLine);
-    topLine.bg_color = hex(th.line);
-    topLine.bg_opa = LV_OPA_COVER;
-    lv_area_t tl{lv_coord_t(ox), lv_coord_t(oy + FlapCore::kSkyH),
-                 lv_coord_t(ox + FlapCore::kFieldW - 1), lv_coord_t(oy + FlapCore::kSkyH + 1)};
-    lv_draw_rect(ctx, &topLine, &tl);
+        lv_draw_rect_dsc_t topLine;
+        lv_draw_rect_dsc_init(&topLine);
+        topLine.bg_color = hex(th.line);
+        topLine.bg_opa = LV_OPA_COVER;
+        lv_area_t tl{lv_coord_t(ox), lv_coord_t(oy + FlapCore::kSkyH),
+                     lv_coord_t(ox + FlapCore::kFieldW - 1), lv_coord_t(oy + FlapCore::kSkyH + 1)};
+        lv_draw_rect(ctx, &topLine, &tl);
+    }
 
-    drawNote(ctx, ox, oy, FlapCore::kNoteX, core.notePxY());
+    int ny = core.notePxY();
+    if (!clip || !(ox + FlapCore::kNoteX + 16 < clip->x1 || ox + FlapCore::kNoteX - 10 > clip->x2 ||
+                   oy + ny + 8 < clip->y1 || oy + ny - 20 > clip->y2)) {
+        drawNote(ctx, ox, oy, FlapCore::kNoteX, ny);
+    }
 }
 
-void onTick(lv_timer_t *) {
-    if (core.state != FlapCore::State::Playing) return;
+void stepAndRender(int steps, bool forceFull) {
+    if (steps <= 0) return;
     snapshotPrev();
     uint32_t oldScore = core.score;
-    core.step();
+    for (int i = 0; i < steps && core.state == FlapCore::State::Playing; ++i) {
+        core.step();
+    }
     if (core.score != oldScore) {
         if (core.score > bestScore) {
             bestScore = core.score;
@@ -296,7 +332,7 @@ void onTick(lv_timer_t *) {
         }
         syncHud();
     }
-    if (core.state == FlapCore::State::Over) {
+    if (core.state == FlapCore::State::Over || forceFull) {
         syncOverlays();
         if (canvas) lv_obj_invalidate(canvas);
     } else {
@@ -304,14 +340,30 @@ void onTick(lv_timer_t *) {
     }
 }
 
+void onTick(lv_timer_t *) {
+    if (core.state != FlapCore::State::Playing) {
+        lastStepTick = lv_tick_get();
+        return;
+    }
+    uint32_t now = lv_tick_get();
+    uint32_t elapsed = lv_tick_elaps(lastStepTick);
+    int steps = FlapCore::stepsForElapsed(elapsed);
+    if (steps <= 0) return;
+    if (elapsed >= uint32_t(FlapCore::kMaxCatchUpSteps + 1) * FlapCore::kStepMs) {
+        lastStepTick = now;
+    } else {
+        lastStepTick += uint32_t(steps) * FlapCore::kStepMs;
+    }
+    stepAndRender(steps, false);
+}
+
 void onTap(lv_event_t *) {
     if (core.state == FlapCore::State::Over) return;
     bool wasReady = core.state == FlapCore::State::Ready;
     core.flap();
-    if (wasReady) {
-        syncOverlays();
-        if (canvas) lv_obj_invalidate(canvas);
-    }
+    lastStepTick = lv_tick_get();
+    if (loopTimer) lv_timer_reset(loopTimer);
+    stepAndRender(1, wasReady);
 }
 
 lv_obj_t *makeBox(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int r) {
@@ -377,11 +429,8 @@ void open(lv_obj_t *parent) {
     lv_obj_align(stTitle, LV_ALIGN_TOP_MID, 0, 14);
     lv_obj_t *stRule = makeLabel(startCard, "Tap to flap through gaps.", &lv_font_montserrat_12, th.ink);
     lv_obj_align(stRule, LV_ALIGN_TOP_MID, 0, 42);
-    makeButton(startCard, "Tap to Fly", 44, 68, 116, 34, true, [](lv_event_t *) {
-        core.flap();
-        syncOverlays();
-        if (canvas) lv_obj_invalidate(canvas);
-    });
+    lv_obj_t *flyBtn = makeButton(startCard, "Tap to Fly", 44, 68, 116, 34, true, nullptr);
+    lv_obj_add_event_cb(flyBtn, onTap, LV_EVENT_PRESSED, nullptr);
 
     overCard = makeBox(parent, 22, kHudH + 46, 196, 142, th.panel, 12);
     lv_obj_set_style_border_color(overCard, hex(th.danger), 0);
