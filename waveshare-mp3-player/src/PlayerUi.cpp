@@ -1,39 +1,50 @@
 #include "PlayerUi.h"
 #include <stdio.h>
 #include <string.h>
+#include "BatteryCore.h"
 #include "TransferCore.h"
 
-// Look: a small handheld. Dark body, a pea-green "LCD" window for Now Playing, magenta
-// A/B-style play button, pixel font (unscii) for labels. Fixed 240x320 layout.
 namespace ui {
 namespace {
 
-constexpr uint32_t kBody = 0x120E1A, kPanel = 0x1D1729, kPanelHi = 0x2A2140, kLine = 0x342A4A;
-constexpr uint32_t kInk = 0xEDE8F5, kMuted = 0x9A90AE;
-constexpr uint32_t kLcd = 0xC9B8F0, kLcdMid = 0xB8A4E8, kLcdDark = 0x6A4FA8, kLcdInk = 0x2A1650;
-constexpr uint32_t kAccent = 0x8B5CF6, kAccentDown = 0x6D3FD9;
-constexpr int kW = 240, kHeaderH = 26, kNavY = 272;
+constexpr uint32_t kBody = 0x12072B, kPanel = 0x1E0E45, kPanelHi = 0x321A6B, kLine = 0x3A2178;
+constexpr uint32_t kInk = 0xF4EEFF, kMuted = 0x9C86CC, kHi = 0xC9A6FF;
+constexpr uint32_t kLcd = 0x43179B, kLcdMid = 0x6A3BC9, kLcdDim = 0xC3A5FF, kLcdInk = 0xFFFFFF;
+constexpr uint32_t kAccent = 0x7C2DF2, kAccentDown = 0x5B1CC0, kDanger = 0xFF5C8A;
+constexpr int kW = 240, kH = 320, kHeaderH = 26, kNavY = 272, kNavW = kW / kTabCount;
+constexpr int kListY = 40, kListH = 190, kRowH = 44, kRowPool = 6;
+constexpr uint32_t kSeekHoldMs = 500;
 
 Actions act;
-lv_obj_t *header, *headerState, *pages[4], *navPills[4], *navIcons[4], *navTexts[4];
-lv_obj_t *lcdState, *lcdTrack, *titleLabel, *artistLabel, *progress, *elapsedLabel, *detailLabel, *playIcon;
+lv_obj_t *header, *headerBattery, *pages[kTabCount], *navPills[kTabCount], *navIcons[kTabCount], *navTexts[kTabCount];
+lv_obj_t *lcdState, *lcdTrack, *titleLabel, *artistLabel, *seekSlider, *elapsedLabel, *remainLabel, *playIcon, *shuffleButton, *shuffleIcon;
 lv_obj_t *volumeSlider, *volumeValue;
-lv_obj_t *folderLabel, *upButton, *fileList, *fileFooter;
-lv_obj_t *freeLabel, *storageBar, *usedLabel, *songsLabel, *noteLabel, *deviceLabel;
-lv_obj_t *addHint;
+lv_obj_t *segments[3], *segmentTexts[3], *backButton, *nestedTitle, *list, *listSpacer, *listEmpty, *listFooter;
+lv_obj_t *batteryPercent, *batteryState, *batteryBar, *batteryTime;
+lv_obj_t *freeLabel, *storageBar, *usedLabel, *songsLabel, *addHint;
+lv_obj_t *sheet;
 lv_obj_t *overlay, *qr, *qrLine1, *qrLine2, *overlayCorner, *overlayTitle, *qrToggle, *usbStatus;
+struct Row { lv_obj_t *box, *title, *detail, *menu; int index; };
+Row rows[kRowPool];
+LibraryView library;
 Tab current = kPlayer;
-bool wifiPage, userPickedQr;
-std::string wifiSsid, wifiPassword, wifiUrl;
-lv_style_t rowStyle, rowPressed, rowText;
+bool wifiPage, userPickedQr, seeking, seekHeld;
+uint32_t seekReleasedAt, shownDurationMs;
+std::string wifiSsid, wifiPassword, wifiUrl, nestedName, sheetTitle, sheetDetail;
 
-const char *const kTitles[] = {"NOW PLAYING", "LIBRARY", "ADD MUSIC", "INFO"};
-const char *const kNavIcons[] = {LV_SYMBOL_AUDIO, LV_SYMBOL_LIST, LV_SYMBOL_DOWNLOAD, LV_SYMBOL_SD_CARD};
-const char *const kNavTexts[] = {"PLAY", "LIBRARY", "ADD", "INFO"};
+const char *const kTitles[] = {"NOW PLAYING", "LIBRARY", "APPS", "ADD MUSIC", "INFO"};
+const char *const kNavIcons[] = {LV_SYMBOL_AUDIO, LV_SYMBOL_LIST, "", LV_SYMBOL_DOWNLOAD, LV_SYMBOL_SETTINGS};
+const char *const kNavTexts[] = {"PLAY", "SONGS", "APPS", "ADD", "INFO"};
+const char *const kSegments[] = {"Songs", "Playlists", "Queue"};
 
 lv_color_t hex(uint32_t c) { return lv_color_hex(c); }
 void setText(lv_obj_t *label, const char *text) {
     if (strcmp(lv_label_get_text(label), text)) lv_label_set_text(label, text);
+}
+void setHidden(lv_obj_t *o, bool hidden) {
+    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) == hidden) return;
+    if (hidden) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, int radius) {
     lv_obj_t *o = lv_obj_create(parent);
@@ -57,6 +68,11 @@ lv_obj_t *text(lv_obj_t *parent, const char *t, const lv_font_t *font, uint32_t 
     lv_obj_set_width(o, w);
     return o;
 }
+lv_obj_t *oneLine(lv_obj_t *parent, const char *t, const lv_font_t *font, uint32_t color, int x, int y, int w) {
+    lv_obj_t *o = text(parent, t, font, color, x, y, w, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(o, lv_font_get_line_height(font));
+    return o;
+}
 lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg, uint32_t down, int radius, lv_event_cb_t cb) {
     lv_obj_t *b = box(parent, x, y, w, h, bg, radius);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
@@ -72,36 +88,64 @@ lv_obj_t *centeredText(lv_obj_t *parent, const char *t, const lv_font_t *font, u
     lv_obj_center(o);
     return o;
 }
-// Pill button with a caption; used at the bottom of the overlays.
 lv_obj_t *pillButton(lv_obj_t *parent, const char *caption, int x, int y, int w, bool primary, lv_event_cb_t cb) {
     lv_obj_t *b = button(parent, x, y, w, 34, primary ? kAccent : kPanelHi, primary ? kAccentDown : kLine, 17, cb);
     return centeredText(b, caption, &lv_font_montserrat_14, kInk);
 }
-
-void formatTime(char *out, size_t size, uint32_t seconds) {
-    snprintf(out, size, "%u:%02u", unsigned(seconds / 60), unsigned(seconds % 60));
+lv_obj_t *meter(lv_obj_t *parent, int x, int y, int w) {
+    lv_obj_t *bar = lv_bar_create(parent);
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_pos(bar, x, y);
+    lv_obj_set_size(bar, w, 8);
+    lv_obj_set_style_radius(bar, 4, 0);
+    lv_obj_set_style_radius(bar, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(bar, hex(kPanelHi), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(bar, hex(kHi), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_bar_set_range(bar, 0, 1000);
+    return bar;
+}
+void styleSlider(lv_obj_t *slider, uint32_t track, uint32_t fill, int knob) {
+    lv_obj_remove_style_all(slider);
+    lv_obj_set_ext_click_area(slider, 14);
+    lv_obj_set_style_bg_color(slider, hex(track), 0);
+    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(slider, 3, 0);
+    lv_obj_set_style_bg_color(slider, hex(fill), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(slider, 3, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(slider, hex(kInk), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(slider, knob, LV_PART_KNOB);
 }
 
-// ---- Chrome: header + bottom navigation ---------------------------------------------
 void createChrome() {
     lv_obj_t *screen = lv_scr_act();
     lv_obj_set_style_bg_color(screen, hex(kBody), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    header = text(screen, kTitles[0], &lv_font_unscii_16, kLcd, 10, 6, 180, LV_LABEL_LONG_CLIP);
-    headerState = text(screen, "", &lv_font_montserrat_14, kMuted, 190, 5, 40, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_align(headerState, LV_TEXT_ALIGN_RIGHT, 0);
+    header = text(screen, kTitles[0], &lv_font_unscii_16, kHi, 10, 6, 180, LV_LABEL_LONG_CLIP);
+    headerBattery = text(screen, "", &lv_font_montserrat_16, kMuted, 196, 4, 34, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(headerBattery, LV_TEXT_ALIGN_RIGHT, 0);
     box(screen, 0, kHeaderH - 1, kW, 1, kLine, 0);
-    lv_obj_t *nav = box(screen, 0, kNavY, kW, 320 - kNavY, kPanel, 0);
-    for (int i = 0; i < 4; ++i) {
-        lv_obj_t *item = button(nav, i * 60, 0, 60, 48, kPanel, kPanel, 0, nullptr);
+    lv_obj_t *nav = box(screen, 0, kNavY, kW, kH - kNavY, kPanel, 0);
+    for (int i = 0; i < kTabCount; ++i) {
+        lv_obj_t *item = button(nav, i * kNavW, 0, kNavW, 48, kPanel, kPanel, 0, nullptr);
         lv_obj_add_event_cb(item, [](lv_event_t *e) {
             showTab(Tab(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
         }, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
-        navPills[i] = box(item, 12, 5, 36, 22, kPanel, 11);
+        navPills[i] = box(item, 6, 5, 36, 22, kPanel, 11);
         lv_obj_clear_flag(navPills[i], LV_OBJ_FLAG_CLICKABLE);
         navIcons[i] = centeredText(navPills[i], kNavIcons[i], &lv_font_montserrat_16, kMuted);
-        navTexts[i] = text(item, kNavTexts[i], &lv_font_unscii_8, kMuted, 0, 32, 60, LV_LABEL_LONG_CLIP);
+        if (i == kApps) {
+            for (int k = 0; k < 4; ++k) {
+                lv_obj_t *tile = box(navPills[i], 11 + (k & 1) * 8, 4 + (k >> 1) * 8, 6, 6, kMuted, 1);
+                lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+            }
+        }
+        navTexts[i] = text(item, kNavTexts[i], &lv_font_unscii_8, kMuted, 0, 32, kNavW, LV_LABEL_LONG_CLIP);
         lv_obj_set_style_text_align(navTexts[i], LV_TEXT_ALIGN_CENTER, 0);
     }
 }
@@ -111,7 +155,29 @@ lv_obj_t *page() {
     return p;
 }
 
-// ---- Now Playing ------------------------------------------------------------------
+void showTimes(uint32_t elapsedMs) {
+    char buffer[16];
+    const unsigned elapsed = elapsedMs / 1000, total = (shownDurationMs + 500) / 1000;
+    snprintf(buffer, sizeof(buffer), "%u:%02u", elapsed / 60, elapsed % 60);
+    setText(elapsedLabel, buffer);
+    const unsigned left = total > elapsed ? total - elapsed : 0;
+    if (total) snprintf(buffer, sizeof(buffer), "-%u:%02u", left / 60, left % 60);
+    else buffer[0] = 0;
+    setText(remainLabel, buffer);
+}
+void seekEvent(lv_event_t *e) {
+    const lv_event_code_t code = lv_event_get_code(e);
+    const uint32_t value = uint32_t(lv_slider_get_value(seekSlider));
+    if (code == LV_EVENT_PRESSED) seeking = true;
+    else if (code == LV_EVENT_PRESS_LOST) seeking = false;
+    if (seeking) showTimes(uint32_t(uint64_t(shownDurationMs) * value / 1000));
+    if (code == LV_EVENT_RELEASED && seeking) {
+        seeking = false;
+        seekHeld = true;
+        seekReleasedAt = lv_tick_get();
+        if (act.seek && shownDurationMs) act.seek(uint16_t(value));
+    }
+}
 void volumeEvent(lv_event_t *) {
     const uint8_t level = uint8_t(lv_slider_get_value(volumeSlider));
     char value[8];
@@ -120,156 +186,210 @@ void volumeEvent(lv_event_t *) {
     if (act.volume) act.volume(level);
 }
 void createPlayer(lv_obj_t *p, uint8_t volume) {
-    // Bezel + green LCD window.
-    lv_obj_t *bezel = box(p, 8, 6, 224, 130, kPanel, 12);
-    lv_obj_t *lcd = box(bezel, 8, 8, 208, 114, kLcd, 4);
-    lcdState = text(lcd, "", &lv_font_unscii_8, kLcdDark, 10, 8, 120, LV_LABEL_LONG_CLIP);
-    lcdTrack = text(lcd, "", &lv_font_unscii_8, kLcdDark, 118, 8, 80, LV_LABEL_LONG_CLIP);
+    lv_obj_t *lcd = box(p, 8, 8, 224, 130, kLcd, 14);
+    lcdState = text(lcd, "", &lv_font_unscii_8, kLcdDim, 14, 12, 120, LV_LABEL_LONG_CLIP);
+    lcdTrack = text(lcd, "", &lv_font_unscii_8, kLcdDim, 120, 12, 90, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(lcdTrack, LV_TEXT_ALIGN_RIGHT, 0);
-    titleLabel = text(lcd, "Loading music...", &lv_font_montserrat_20, kLcdInk, 10, 22, 188, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(titleLabel, 48);
+    titleLabel = text(lcd, "Loading music...", &lv_font_montserrat_20, kLcdInk, 14, 26, 196, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(titleLabel, 46);
     lv_obj_set_style_text_line_space(titleLabel, -2, 0);
-    artistLabel = text(lcd, "", &lv_font_montserrat_14, kLcdDark, 10, 70, 188, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(artistLabel, 17);
-    progress = lv_bar_create(lcd);
-    lv_obj_remove_style_all(progress);
-    lv_obj_set_pos(progress, 10, 91);
-    lv_obj_set_size(progress, 188, 5);
-    lv_obj_set_style_bg_color(progress, hex(kLcdMid), 0);
-    lv_obj_set_style_bg_opa(progress, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(progress, hex(kLcdInk), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(progress, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_bar_set_range(progress, 0, 1000);
-    elapsedLabel = text(lcd, "0:00", &lv_font_unscii_8, kLcdInk, 10, 100, 90, LV_LABEL_LONG_CLIP);
-    detailLabel = text(lcd, "", &lv_font_unscii_8, kLcdDark, 98, 100, 100, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_align(detailLabel, LV_TEXT_ALIGN_RIGHT, 0);
+    artistLabel = oneLine(lcd, "", &lv_font_montserrat_14, kLcdDim, 14, 72, 196);
+    seekSlider = lv_slider_create(lcd);
+    styleSlider(seekSlider, kLcdMid, kLcdInk, 5);
+    lv_obj_set_pos(seekSlider, 18, 99);
+    lv_obj_set_size(seekSlider, 188, 6);
+    lv_slider_set_range(seekSlider, 0, 1000);
+    for (lv_event_code_t code : {LV_EVENT_PRESSED, LV_EVENT_VALUE_CHANGED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+        lv_obj_add_event_cb(seekSlider, seekEvent, code, nullptr);
+    elapsedLabel = text(lcd, "0:00", &lv_font_montserrat_12, kLcdInk, 14, 111, 90, LV_LABEL_LONG_CLIP);
+    remainLabel = text(lcd, "", &lv_font_montserrat_12, kLcdInk, 120, 111, 90, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(remainLabel, LV_TEXT_ALIGN_RIGHT, 0);
 
-    // Transport: dark round prev/next, magenta play (the "A" button).
-    lv_obj_t *prev = button(p, 30, 158, 48, 48, kPanelHi, kLine, 24, [](lv_event_t *) { if (act.previous) act.previous(); });
+    lv_obj_t *prev = button(p, 12, 156, 46, 46, kPanelHi, kLine, 23, [](lv_event_t *) { if (act.previous) act.previous(); });
     centeredText(prev, LV_SYMBOL_PREV, &lv_font_montserrat_20, kInk);
-    lv_obj_t *play = button(p, 88, 150, 64, 64, kAccent, kAccentDown, 32, [](lv_event_t *) { if (act.playPause) act.playPause(); });
-    lv_obj_set_style_shadow_color(play, hex(0x000000), 0);
-    lv_obj_set_style_shadow_width(play, 0, 0);
+    lv_obj_t *play = button(p, 68, 147, 64, 64, kAccent, kAccentDown, 32, [](lv_event_t *) { if (act.playPause) act.playPause(); });
     playIcon = centeredText(play, LV_SYMBOL_PLAY, &lv_font_montserrat_28, kInk);
-    lv_obj_t *next = button(p, 162, 158, 48, 48, kPanelHi, kLine, 24, [](lv_event_t *) { if (act.next) act.next(); });
+    lv_obj_t *next = button(p, 142, 156, 46, 46, kPanelHi, kLine, 23, [](lv_event_t *) { if (act.next) act.next(); });
     centeredText(next, LV_SYMBOL_NEXT, &lv_font_montserrat_20, kInk);
+    shuffleButton = button(p, 196, 161, 36, 36, kBody, kPanelHi, 18, [](lv_event_t *) { if (act.shuffle) act.shuffle(); });
+    lv_obj_set_ext_click_area(shuffleButton, 6);
+    shuffleIcon = centeredText(shuffleButton, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_16, kMuted);
 
-    // Volume: icon, slider, number. Big invisible touch margin around the thin track.
-    text(p, LV_SYMBOL_VOLUME_MID, &lv_font_montserrat_16, kMuted, 12, 222, 24, LV_LABEL_LONG_CLIP);
+    text(p, LV_SYMBOL_VOLUME_MID, &lv_font_montserrat_16, kMuted, 12, 221, 24, LV_LABEL_LONG_CLIP);
     volumeSlider = lv_slider_create(p);
-    lv_obj_remove_style_all(volumeSlider);
-    lv_obj_set_pos(volumeSlider, 42, 228);
+    styleSlider(volumeSlider, kPanelHi, kHi, 6);
+    lv_obj_set_pos(volumeSlider, 42, 227);
     lv_obj_set_size(volumeSlider, 152, 6);
-    lv_obj_set_ext_click_area(volumeSlider, 14);
-    lv_obj_set_style_bg_color(volumeSlider, hex(kPanelHi), 0);
-    lv_obj_set_style_bg_opa(volumeSlider, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(volumeSlider, 3, 0);
-    lv_obj_set_style_bg_color(volumeSlider, hex(kLcd), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(volumeSlider, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(volumeSlider, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(volumeSlider, hex(kInk), LV_PART_KNOB);
-    lv_obj_set_style_bg_opa(volumeSlider, LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_set_style_radius(volumeSlider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(volumeSlider, 6, LV_PART_KNOB);
     lv_slider_set_range(volumeSlider, 0, 100);
     lv_obj_add_event_cb(volumeSlider, volumeEvent, LV_EVENT_VALUE_CHANGED, nullptr);
     lv_obj_add_event_cb(volumeSlider, volumeEvent, LV_EVENT_RELEASED, nullptr);
-    volumeValue = text(p, "", &lv_font_unscii_8, kMuted, 202, 227, 30, LV_LABEL_LONG_CLIP);
+    volumeValue = text(p, "", &lv_font_unscii_8, kMuted, 202, 226, 30, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(volumeValue, LV_TEXT_ALIGN_RIGHT, 0);
     setVolume(volume);
 }
 
-// ---- Library ------------------------------------------------------------------------
+void refreshRows(bool force) {
+    const int top = LV_MAX(0, int(lv_obj_get_scroll_y(list)) / kRowH);
+    std::string title, detail;
+    for (int k = 0; k < kRowPool; ++k) {
+        const int index = top + k;
+        Row &row = rows[index % kRowPool];
+        if (index >= int(library.count)) { row.index = -1; setHidden(row.box, true); continue; }
+        if (!force && row.index == index) continue;
+        row.index = index;
+        lv_obj_set_y(row.box, index * kRowH);
+        title.clear(); detail.clear();
+        if (act.describeItem) act.describeItem(size_t(index), title, detail);
+        const bool playing = index == library.current;
+        if (playing) title = std::string(LV_SYMBOL_PLAY "  ") + title;
+        setText(row.title, title.c_str());
+        setText(row.detail, detail.c_str());
+        lv_obj_set_style_text_color(row.title, hex(playing ? kHi : kInk), 0);
+        setHidden(row.menu, !library.menus);
+        lv_obj_set_width(row.title, library.menus ? 182 : 216);
+        lv_obj_set_width(row.detail, library.menus ? 182 : 216);
+        setHidden(row.box, false);
+    }
+}
+Row &rowOf(lv_event_t *e) { return *static_cast<Row *>(lv_event_get_user_data(e)); }
 void createLibrary(lv_obj_t *p) {
-    upButton = button(p, 8, 6, 44, 26, kPanelHi, kLine, 13, [](lv_event_t *) { if (act.folderUp) act.folderUp(); });
-    centeredText(upButton, LV_SYMBOL_LEFT, &lv_font_montserrat_14, kInk);
-    folderLabel = text(p, "/", &lv_font_montserrat_14, kInk, 60, 10, 172, LV_LABEL_LONG_DOT);
-    fileList = lv_obj_create(p);
-    lv_obj_remove_style_all(fileList);
-    lv_obj_set_pos(fileList, 0, 38);
-    lv_obj_set_size(fileList, kW, 186);
-    lv_obj_set_flex_flow(fileList, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scroll_dir(fileList, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(fileList, LV_SCROLLBAR_MODE_ACTIVE);
-    fileFooter = text(p, "", &lv_font_unscii_8, kMuted, 10, 232, 220, LV_LABEL_LONG_CLIP);
-    // Shared row styles: 128 rows must fit the 96 KB LVGL heap, so no per-row local styles.
-    lv_style_init(&rowStyle);
-    lv_style_set_width(&rowStyle, kW);
-    lv_style_set_height(&rowStyle, 38);
-    lv_style_set_pad_left(&rowStyle, 12);
-    lv_style_set_pad_right(&rowStyle, 12);
-    lv_style_set_border_side(&rowStyle, LV_BORDER_SIDE_BOTTOM);
-    lv_style_set_border_width(&rowStyle, 1);
-    lv_style_set_border_color(&rowStyle, hex(kLine));
-    lv_style_init(&rowPressed);
-    lv_style_set_bg_color(&rowPressed, hex(kPanelHi));
-    lv_style_set_bg_opa(&rowPressed, LV_OPA_COVER);
-    lv_style_init(&rowText);
-    lv_style_set_text_font(&rowText, &lv_font_montserrat_14);
-    lv_style_set_text_color(&rowText, hex(kInk));
-    lv_style_set_align(&rowText, LV_ALIGN_LEFT_MID);
-    lv_style_set_width(&rowText, kW - 24);
-    lv_style_set_height(&rowText, 17);  // one line; LONG_DOT ends it with "..."
+    static const int kX[] = {8, 78, 162}, kWidths[] = {64, 78, 70};
+    for (int i = 0; i < 3; ++i) {
+        segments[i] = button(p, kX[i], 7, kWidths[i], 26, kPanel, kPanelHi, 13, nullptr);
+        lv_obj_add_event_cb(segments[i], [](lv_event_t *e) {
+            if (act.segment) act.segment(Segment(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
+        }, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
+        segmentTexts[i] = centeredText(segments[i], kSegments[i], &lv_font_montserrat_14, kMuted);
+    }
+    backButton = button(p, 8, 7, 44, 26, kPanelHi, kLine, 13, [](lv_event_t *) { if (act.back) act.back(); });
+    centeredText(backButton, LV_SYMBOL_LEFT, &lv_font_montserrat_14, kInk);
+    nestedTitle = oneLine(p, "", &lv_font_montserrat_16, kInk, 62, 11, 170);
+    list = lv_obj_create(p);
+    lv_obj_remove_style_all(list);
+    lv_obj_set_pos(list, 0, kListY);
+    lv_obj_set_size(list, kW, kListH);
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_ACTIVE);
+    lv_obj_set_style_width(list, 4, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(list, hex(kHi), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(list, LV_OPA_60, LV_PART_SCROLLBAR);
+    lv_obj_set_style_radius(list, 2, LV_PART_SCROLLBAR);
+    lv_obj_add_event_cb(list, [](lv_event_t *) { refreshRows(false); }, LV_EVENT_SCROLL, nullptr);
+    listSpacer = lv_obj_create(list);
+    lv_obj_remove_style_all(listSpacer);
+    lv_obj_set_size(listSpacer, 1, 1);
+    lv_obj_clear_flag(listSpacer, LV_OBJ_FLAG_CLICKABLE);
+    for (Row &row : rows) {
+        row.index = -1;
+        row.box = button(list, 0, 0, kW, kRowH, kBody, kPanelHi, 0, nullptr);
+        lv_obj_add_event_cb(row.box, [](lv_event_t *e) {
+            if (act.openItem && rowOf(e).index >= 0) act.openItem(size_t(rowOf(e).index));
+        }, LV_EVENT_CLICKED, &row);
+        lv_obj_add_event_cb(row.box, [](lv_event_t *e) {
+            if (!act.itemMenu || !library.menus || rowOf(e).index < 0) return;
+            lv_indev_wait_release(lv_indev_get_act());
+            act.itemMenu(size_t(rowOf(e).index));
+        }, LV_EVENT_LONG_PRESSED, &row);
+        lv_obj_t *line = box(row.box, 12, kRowH - 1, kW - 24, 1, kLine, 0);
+        lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
+        row.title = oneLine(row.box, "", &lv_font_montserrat_14, kInk, 12, 6, 182);
+        row.detail = oneLine(row.box, "", &lv_font_montserrat_12, kMuted, 12, 24, 182);
+        row.menu = button(row.box, 198, 0, 42, kRowH - 1, kBody, kPanelHi, 0, nullptr);
+        lv_obj_add_event_cb(row.menu, [](lv_event_t *e) {
+            if (act.itemMenu && rowOf(e).index >= 0) act.itemMenu(size_t(rowOf(e).index));
+        }, LV_EVENT_CLICKED, &row);
+        for (int k = 0; k < 3; ++k) {
+            lv_obj_t *dot = box(row.menu, 19, 13 + k * 7, 4, 4, kMuted, 2);
+            lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+        }
+        lv_obj_add_flag(row.box, LV_OBJ_FLAG_HIDDEN);
+    }
+    listEmpty = text(p, "", &lv_font_montserrat_14, kMuted, 20, kListY + 50, 200);
+    lv_obj_set_style_text_align(listEmpty, LV_TEXT_ALIGN_CENTER, 0);
+    listFooter = text(p, "", &lv_font_unscii_8, kMuted, 12, 235, 216, LV_LABEL_LONG_CLIP);
 }
 
-// ---- Add music ------------------------------------------------------------------------
+void createApps(lv_obj_t *p) {
+    for (int i = 0; i < 4; ++i) box(p, 92 + (i & 1) * 30, 66 + (i >> 1) * 30, 26, 26, i == 3 ? kPanelHi : kLcd, 7);
+    lv_obj_t *t = text(p, "No apps yet", &lv_font_montserrat_20, kInk, 10, 136, 220);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    t = text(p, "Games will show up here.", &lv_font_montserrat_14, kMuted, 10, 164, 220);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+}
+
 lv_obj_t *addCard(lv_obj_t *p, int y, const char *icon, const char *title, const char *sub, lv_event_cb_t cb) {
     lv_obj_t *card = button(p, 8, y, 224, 66, kPanel, kPanelHi, 12, cb);
     lv_obj_t *badge = box(card, 12, 13, 40, 40, kLcd, 20);
     lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
     centeredText(badge, icon, &lv_font_montserrat_20, kLcdInk);
-    text(card, title, &lv_font_montserrat_16, kInk, 64, 14, 150, LV_LABEL_LONG_CLIP);
-    text(card, sub, &lv_font_montserrat_12, kMuted, 64, 36, 150, LV_LABEL_LONG_CLIP);
-    centeredText(card, LV_SYMBOL_RIGHT, &lv_font_montserrat_14, kMuted);
-    lv_obj_align(lv_obj_get_child(card, -1), LV_ALIGN_RIGHT_MID, -12, 0);
+    text(card, title, &lv_font_montserrat_16, kInk, 64, 14, 130, LV_LABEL_LONG_CLIP);
+    text(card, sub, &lv_font_montserrat_12, kMuted, 64, 36, 130, LV_LABEL_LONG_CLIP);
+    lv_obj_align(centeredText(card, LV_SYMBOL_RIGHT, &lv_font_montserrat_14, kMuted), LV_ALIGN_RIGHT_MID, -12, 0);
     return card;
 }
 void createAdd(lv_obj_t *p, bool usb) {
-    addCard(p, 8, LV_SYMBOL_WIFI, "Wi-Fi", "Phone or Mac", [](lv_event_t *) { if (act.addWifi) act.addWifi(); });
+    addCard(p, 8, LV_SYMBOL_WIFI, "Wi-Fi", "Phone or computer", [](lv_event_t *) { if (act.addWifi) act.addWifi(); });
     if (usb) addCard(p, 82, LV_SYMBOL_USB, "USB drive", "Mac or PC", [](lv_event_t *) { if (act.addUsb) act.addUsb(); });
     addHint = text(p, "", &lv_font_montserrat_12, kMuted, 12, usb ? 160 : 86, 216);
     setAddHint("Wi-Fi: scan the codes with the phone camera, then pick songs.\n"
                "If the page won't load, turn off mobile data.");
 }
 
-// ---- Info ---------------------------------------------------------------------------
 void createInfo(lv_obj_t *p) {
-    lv_obj_t *card = box(p, 8, 8, 224, 112, kPanel, 12);
-    text(card, "MICROSD", &lv_font_unscii_8, kMuted, 14, 12, 120, LV_LABEL_LONG_CLIP);
-    freeLabel = text(card, "Reading...", &lv_font_montserrat_28, kInk, 14, 26, 196, LV_LABEL_LONG_CLIP);
-    storageBar = lv_bar_create(card);
-    lv_obj_remove_style_all(storageBar);
-    lv_obj_set_pos(storageBar, 14, 66);
-    lv_obj_set_size(storageBar, 196, 8);
-    lv_obj_set_style_radius(storageBar, 4, 0);
-    lv_obj_set_style_radius(storageBar, 4, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(storageBar, hex(kPanelHi), 0);
-    lv_obj_set_style_bg_opa(storageBar, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(storageBar, hex(kLcd), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(storageBar, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_bar_set_range(storageBar, 0, 1000);
-    usedLabel = text(card, "", &lv_font_montserrat_12, kMuted, 14, 84, 196, LV_LABEL_LONG_CLIP);
-    lv_obj_t *songs = box(p, 8, 128, 224, 40, kPanel, 12);
-    text(songs, LV_SYMBOL_AUDIO, &lv_font_montserrat_16, kLcd, 14, 11, 20, LV_LABEL_LONG_CLIP);
-    songsLabel = text(songs, "", &lv_font_montserrat_14, kInk, 42, 12, 170, LV_LABEL_LONG_DOT);
-    noteLabel = text(p, "", &lv_font_montserrat_12, kMuted, 12, 178, 216, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(noteLabel, 32);
-    deviceLabel = text(p, "", &lv_font_unscii_8, kMuted, 12, 222, 216, LV_LABEL_LONG_CLIP);
+    lv_obj_t *card = box(p, 8, 8, 224, 102, kPanel, 12);
+    text(card, "BATTERY", &lv_font_unscii_8, kMuted, 14, 12, 100, LV_LABEL_LONG_CLIP);
+    batteryState = text(card, "", &lv_font_montserrat_12, kHi, 104, 9, 106, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(batteryState, LV_TEXT_ALIGN_RIGHT, 0);
+    batteryPercent = text(card, "--", &lv_font_montserrat_28, kInk, 14, 25, 196, LV_LABEL_LONG_CLIP);
+    batteryBar = meter(card, 14, 62, 196);
+    batteryTime = oneLine(card, "", &lv_font_montserrat_12, kMuted, 14, 77, 196);
+    card = box(p, 8, 118, 224, 78, kPanel, 12);
+    text(card, "STORAGE", &lv_font_unscii_8, kMuted, 14, 12, 100, LV_LABEL_LONG_CLIP);
+    freeLabel = text(card, "Reading...", &lv_font_montserrat_14, kInk, 90, 8, 120, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(freeLabel, LV_TEXT_ALIGN_RIGHT, 0);
+    storageBar = meter(card, 14, 34, 196);
+    usedLabel = oneLine(card, "", &lv_font_montserrat_12, kMuted, 14, 51, 196);
+    card = box(p, 8, 204, 224, 34, kPanel, 12);
+    text(card, LV_SYMBOL_AUDIO, &lv_font_montserrat_16, kHi, 14, 8, 20, LV_LABEL_LONG_CLIP);
+    songsLabel = oneLine(card, "", &lv_font_montserrat_14, kInk, 40, 9, 174);
 }
 
-// ---- Overlays -----------------------------------------------------------------------
 lv_obj_t *openOverlay(const char *title) {
     closeOverlay();
-    overlay = box(lv_layer_top(), 0, 0, kW, 320, kBody, 0);
-    lv_obj_add_flag(overlay, LV_OBJ_FLAG_CLICKABLE);  // swallow touches meant for the pages below
-    overlayTitle = text(overlay, title, &lv_font_unscii_16, kLcd, 10, 6, 150, LV_LABEL_LONG_CLIP);
+    overlay = box(lv_layer_top(), 0, 0, kW, kH, kBody, 0);
+    lv_obj_add_flag(overlay, LV_OBJ_FLAG_CLICKABLE);
+    overlayTitle = text(overlay, title, &lv_font_unscii_16, kHi, 10, 6, 170, LV_LABEL_LONG_CLIP);
     overlayCorner = text(overlay, "", &lv_font_unscii_8, kMuted, 150, 10, 80, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(overlayCorner, LV_TEXT_ALIGN_RIGHT, 0);
     box(overlay, 0, kHeaderH - 1, kW, 1, kLine, 0);
     return overlay;
 }
 
-}  // namespace
+void menuEvent(lv_event_t *e) {
+    const MenuAction action = MenuAction(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+    closeItemMenu();
+    if (act.menu) act.menu(action);
+}
+lv_obj_t *openSheet(int height) {
+    closeItemMenu();
+    sheet = box(lv_layer_top(), 0, 0, kW, kH, 0x000000, 0);
+    lv_obj_set_style_bg_opa(sheet, LV_OPA_60, 0);
+    lv_obj_add_flag(sheet, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(sheet, [](lv_event_t *e) {
+        if (lv_event_get_target(e) == lv_event_get_current_target(e)) closeItemMenu();
+    }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *card = box(sheet, 8, kH - height - 8, 224, height, kPanel, 16);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    oneLine(card, sheetTitle.c_str(), &lv_font_montserrat_16, kInk, 16, 14, 192);
+    oneLine(card, sheetDetail.c_str(), &lv_font_montserrat_12, kMuted, 16, 35, 192);
+    return card;
+}
+void sheetButton(lv_obj_t *card, int y, const char *caption, uint32_t bg, uint32_t down, lv_event_cb_t cb, MenuAction action) {
+    lv_obj_t *b = button(card, 12, y, 200, 38, bg, down, 12, nullptr);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(action)));
+    centeredText(b, caption, &lv_font_montserrat_14, kInk);
+}
+}
 
 void create(const Actions &actions, bool usbSupported, uint8_t volume) {
     act = actions;
@@ -277,20 +397,24 @@ void create(const Actions &actions, bool usbSupported, uint8_t volume) {
     for (auto &p : pages) p = page();
     createPlayer(pages[kPlayer], volume);
     createLibrary(pages[kLibrary]);
+    createApps(pages[kApps]);
     createAdd(pages[kAdd], usbSupported);
     createInfo(pages[kInfo]);
     showTab(kPlayer);
 }
 
 void showTab(Tab tab) {
+    if (tab >= kTabCount) return;
     current = tab;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kTabCount; ++i) {
         const bool on = i == tab;
-        if (on) lv_obj_clear_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_bg_color(navPills[i], hex(on ? kLcd : kPanel), 0);
-        lv_obj_set_style_text_color(navIcons[i], hex(on ? kLcdInk : kMuted), 0);
-        lv_obj_set_style_text_color(navTexts[i], hex(on ? kLcd : kMuted), 0);
+        setHidden(pages[i], !on);
+        lv_obj_set_style_bg_color(navPills[i], hex(on ? kAccent : kPanel), 0);
+        lv_obj_set_style_text_color(navIcons[i], hex(on ? kInk : kMuted), 0);
+        lv_obj_set_style_text_color(navTexts[i], hex(on ? kHi : kMuted), 0);
+        if (i == kApps)
+            for (uint32_t k = 1; k < lv_obj_get_child_cnt(navPills[i]); ++k)
+                lv_obj_set_style_bg_color(lv_obj_get_child(navPills[i], k), hex(on ? kInk : kMuted), 0);
     }
     setText(header, kTitles[tab]);
 }
@@ -300,21 +424,24 @@ void setNowPlaying(const NowPlaying &now) {
     if (strcmp(lv_label_get_text(titleLabel), now.title)) {
         lv_label_set_text(titleLabel, now.title);
         lv_point_t size;
-        lv_txt_get_size(&size, now.title, &lv_font_montserrat_20, 0, -2, 188, LV_TEXT_FLAG_NONE);
-        lv_obj_set_y(artistLabel, size.y > 26 ? 70 : 46);  // artist sits right under a one-line title
+        lv_txt_get_size(&size, now.title, &lv_font_montserrat_20, 0, -2, 196, LV_TEXT_FLAG_NONE);
+        lv_obj_set_y(artistLabel, size.y > 26 ? 72 : 50);
     }
     setText(artistLabel, now.artist);
     setText(lcdState, now.state);
     char buffer[24];
-    if (now.tracks) snprintf(buffer, sizeof(buffer), "%02d/%02d", now.track, now.tracks);
+    if (now.tracks) snprintf(buffer, sizeof(buffer), "%d/%d", now.track, now.tracks);
     else buffer[0] = 0;
     setText(lcdTrack, buffer);
-    formatTime(buffer, sizeof(buffer), now.elapsed);
-    setText(elapsedLabel, buffer);
-    setText(detailLabel, now.detail);
     setText(playIcon, now.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
-    setText(headerState, now.playing ? LV_SYMBOL_PLAY : !strcmp(now.state, "PAUSED") ? LV_SYMBOL_PAUSE : "");
-    if (lv_bar_get_value(progress) != now.permille) lv_bar_set_value(progress, now.permille, LV_ANIM_OFF);
+    lv_obj_set_style_text_color(shuffleIcon, hex(now.shuffle ? kInk : kMuted), 0);
+    lv_obj_set_style_bg_color(shuffleButton, hex(now.shuffle ? kAccent : kBody), 0);
+    if (seekHeld && lv_tick_elaps(seekReleasedAt) >= kSeekHoldMs) seekHeld = false;
+    if (seeking || seekHeld) return;
+    shownDurationMs = now.durationMs;
+    const int32_t permille = now.durationMs ? int32_t(uint64_t(now.elapsedMs) * 1000 / now.durationMs) : 0;
+    if (lv_slider_get_value(seekSlider) != permille) lv_slider_set_value(seekSlider, permille, LV_ANIM_OFF);
+    showTimes(now.elapsedMs);
 }
 void setMessage(const char *message) { setText(artistLabel, message); }
 
@@ -325,85 +452,102 @@ void setVolume(uint8_t level) {
     setText(volumeValue, value);
 }
 
-void setFiles(const char *folder, const std::vector<FileItem> &items, const char *footer) {
-    lv_obj_clean(fileList);
-    setText(folderLabel, folder);
-    const bool nested = folder[0] == '/' && folder[1];
-    if (nested) lv_obj_clear_flag(upButton, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(upButton, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_x(folderLabel, nested ? 60 : 12);
-    for (size_t i = 0; i < items.size(); ++i) {
-        const FileItem &item = items[i];
-        lv_obj_t *row = lv_obj_create(fileList);
-        lv_obj_remove_style_all(row);
-        lv_obj_add_style(row, &rowStyle, 0);
-        lv_obj_add_style(row, &rowPressed, LV_STATE_PRESSED);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(row, [](lv_event_t *e) {
-            if (act.openItem) act.openItem(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
-        }, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
-        lv_obj_t *label = lv_label_create(row);
-        lv_obj_add_style(label, &rowText, 0);
-        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        const std::string line = std::string(item.directory ? LV_SYMBOL_DIRECTORY : item.current ? LV_SYMBOL_PLAY : LV_SYMBOL_AUDIO) +
-                                 "  " + item.name;
-        lv_label_set_text(label, line.c_str());
-        if (item.directory || item.current) lv_obj_set_style_text_color(label, hex(kLcd), 0);
+void setLibrary(const LibraryView &view, bool toTop) {
+    const bool moved = view.current != library.current;
+    library = view;
+    nestedName = view.nested ? view.nested : "";
+    const bool tabs = view.playlists || view.queue;
+    for (int i = 0; i < 3; ++i) {
+        const bool on = i == view.segment;
+        setHidden(segments[i], view.nested || !tabs || (i == kPlaylists && !view.playlists) || (i == kQueue && !view.queue));
+        lv_obj_set_style_bg_color(segments[i], hex(on ? kAccent : kPanel), 0);
+        lv_obj_set_style_text_color(segmentTexts[i], hex(on ? kInk : kMuted), 0);
     }
-    if (items.empty()) {
-        lv_obj_t *empty = lv_label_create(fileList);
-        lv_obj_set_style_text_color(empty, hex(kMuted), 0);
-        lv_obj_set_style_pad_all(empty, 12, 0);
-        lv_label_set_text(empty, footer);
-        setText(fileFooter, "");
-    } else setText(fileFooter, footer);
+    setHidden(backButton, !view.nested);
+    setHidden(nestedTitle, !view.nested && tabs);
+    setText(nestedTitle, view.nested ? nestedName.c_str() : "All songs");
+    lv_obj_set_x(nestedTitle, view.nested ? 62 : 12);
+    setText(listEmpty, view.count ? "" : view.empty);
+    setText(listFooter, view.count ? view.footer : "");
+    library.empty = library.footer = "";
+    library.nested = nullptr;
+    const int height = int(view.count) * kRowH;
+    lv_obj_set_y(listSpacer, height > 0 ? height - 1 : 0);
+    const int most = LV_MAX(0, height - kListH);
+    int y = toTop ? 0 : int(lv_obj_get_scroll_y(list));
+    if (view.current >= 0 && (toTop || (moved && current != kLibrary))) y = view.current * kRowH - kRowH;
+    y = LV_CLAMP(0, y, most);
+    for (Row &row : rows) row.index = -1;
+    lv_obj_update_layout(list);
+    lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
+    refreshRows(true);
 }
 
 void setStorage(const StorageInfo &info) {
     char buffer[96];
     if (info.sdReady && info.totalBytes) {
         const uint64_t free = info.totalBytes > info.usedBytes ? info.totalBytes - info.usedBytes : 0;
-        snprintf(buffer, sizeof(buffer), "%.2f GB free", double(free) / 1e9);
+        snprintf(buffer, sizeof(buffer), "%.1f GB free", double(free) / 1e9);
         setText(freeLabel, buffer);
         lv_bar_set_value(storageBar, int(info.usedBytes * 1000 / info.totalBytes), LV_ANIM_OFF);
-        snprintf(buffer, sizeof(buffer), "%.2f GB used of %.2f GB", double(info.usedBytes) / 1e9, double(info.totalBytes) / 1e9);
+        snprintf(buffer, sizeof(buffer), "%.2f GB used of %.1f GB", double(info.usedBytes) / 1e9, double(info.totalBytes) / 1e9);
         setText(usedLabel, buffer);
     } else {
         setText(freeLabel, "No card");
         lv_bar_set_value(storageBar, 0, LV_ANIM_OFF);
-        setText(usedLabel, "microSD unavailable. Nothing was formatted.");
+        setText(usedLabel, "microSD unavailable");
     }
-    snprintf(buffer, sizeof(buffer), "%u song%s in the library", info.songs, info.songs == 1 ? "" : "s");
+    if (!info.note.empty()) setText(usedLabel, info.note.c_str());
+    int length = snprintf(buffer, sizeof(buffer), "%u song%s", info.songs, info.songs == 1 ? "" : "s");
+    if (info.playlists) snprintf(buffer + length, sizeof(buffer) - length, ", %u playlist%s", info.playlists, info.playlists == 1 ? "" : "s");
     setText(songsLabel, buffer);
-    setText(noteLabel, info.note.c_str());
-    snprintf(buffer, sizeof(buffer), "FLASH 16 MIB   PSRAM %.0f MIB", double(info.psramMiB));
-    setText(deviceLabel, buffer);
+}
+
+void setBattery(const BatteryInfo &info) {
+    const char *icon = info.powered ? LV_SYMBOL_CHARGE
+                     : info.percent > 80 ? LV_SYMBOL_BATTERY_FULL : info.percent > 55 ? LV_SYMBOL_BATTERY_3
+                     : info.percent > 30 ? LV_SYMBOL_BATTERY_2 : info.percent > 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+    setText(headerBattery, icon);
+    lv_obj_set_style_text_color(headerBattery, hex(info.low ? kDanger : info.powered ? kHi : kMuted), 0);
+    char buffer[48], time[24];
+    snprintf(buffer, sizeof(buffer), "%d%%", info.percent);
+    setText(batteryPercent, buffer);
+    setText(batteryState, info.full ? "Full" : info.powered ? "Charging" : info.low ? "Low" : "On battery");
+    lv_bar_set_value(batteryBar, info.percent * 10, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(batteryBar, hex(info.low ? kDanger : kHi), LV_PART_INDICATOR);
+    player::batteryTimeText(time, sizeof(time), info.minutes);
+    if (info.full) snprintf(buffer, sizeof(buffer), "Fully charged");
+    else snprintf(buffer, sizeof(buffer), "About %s %s", time, info.powered ? "until full" : "left");
+    setText(batteryTime, buffer);
 }
 
 void setAddHint(const char *t) { setText(addHint, t); }
 
-void showDetails(const char *title, const char *body) {
-    lv_obj_t *box = lv_msgbox_create(nullptr, title, body, nullptr, true);
-    lv_obj_set_width(box, 220);
-    lv_obj_set_style_bg_color(box, hex(kPanel), 0);
-    lv_obj_set_style_text_color(box, hex(kInk), 0);
-    lv_obj_set_style_radius(box, 12, 0);
-    lv_obj_center(box);
+void openItemMenu(const char *title, const char *detail, bool inQueue) {
+    sheetTitle = title;
+    sheetDetail = detail;
+    lv_obj_t *card = openSheet(inQueue ? 110 : 154);
+    if (inQueue) {
+        sheetButton(card, 60, "Remove from queue", kPanelHi, kLine, menuEvent, MenuAction::RemoveFromQueue);
+        return;
+    }
+    sheetButton(card, 60, "Play next", kPanelHi, kLine, menuEvent, MenuAction::PlayNext);
+    sheetButton(card, 104, "Add to queue", kPanelHi, kLine, menuEvent, MenuAction::AddToQueue);
+}
+void closeItemMenu() {
+    if (sheet) lv_obj_del_async(sheet);
+    sheet = nullptr;
 }
 
-// ---- Wi-Fi ----------------------------------------------------------------------------
 void openWifi(const char *ssid, const char *password, const char *url) {
     wifiSsid = ssid; wifiPassword = password; wifiUrl = url;
     userPickedQr = false;
     openOverlay("WI-FI 1/2");
-    // White panel = the quiet zone the widget doesn't draw. QR size is chosen so LVGL keeps
-    // the minimum QR version: 5 px modules (v4, Wi-Fi) / 6 px (v2, URL), >= 4 modules of white.
     lv_obj_t *panel = box(overlay, 16, 32, 208, 208, 0xFFFFFF, 10);
     qr = lv_qrcode_create(panel, 168, lv_color_black(), lv_color_white());
     lv_obj_center(qr);
-    qrLine1 = text(overlay, "", &lv_font_montserrat_14, kInk, 12, 246, 216, LV_LABEL_LONG_DOT);
-    qrLine2 = text(overlay, "", &lv_font_montserrat_12, kMuted, 12, 264, 216, LV_LABEL_LONG_DOT);
+    qrLine1 = oneLine(overlay, "", &lv_font_montserrat_14, kInk, 12, 246, 216);
+    qrLine2 = oneLine(overlay, "", &lv_font_montserrat_12, kMuted, 12, 264, 216);
     qrToggle = pillButton(overlay, "Page code", 12, 282, 104, false, [](lv_event_t *) {
         userPickedQr = true;
         showWifiPage(!wifiPage);
@@ -435,26 +579,34 @@ void setWifiStatus(const char *line, const char *corner) {
     setText(overlayCorner, corner);
 }
 
-// ---- USB ------------------------------------------------------------------------------
 void openUsb() {
     openOverlay("USB DRIVE");
     lv_obj_t *badge = box(overlay, 92, 40, 56, 56, kLcd, 28);
     centeredText(badge, LV_SYMBOL_USB, &lv_font_montserrat_28, kLcdInk);
-    const char *steps[] = {"Plug into a Mac or PC with USB-C.", "Copy MP3s into Music, or use the Mac app.",
+    const char *steps[] = {"Plug into a Mac or PC with USB-C.", "Copy MP3s into the Music folder.",
                            "Eject the drive on the computer."};
     for (int i = 0; i < 3; ++i) {
         const int y = 106 + i * 40;
         lv_obj_t *n = box(overlay, 14, y + 2, 22, 22, kPanelHi, 11);
         char digit[2] = {char('1' + i), 0};
-        centeredText(n, digit, &lv_font_unscii_8, kLcd);
+        centeredText(n, digit, &lv_font_unscii_8, kHi);
         text(overlay, steps[i], &lv_font_montserrat_14, kInk, 46, y, 182);
     }
     text(overlay, "Restarts by itself after the eject.", &lv_font_montserrat_12, kMuted, 14, 224, 212);
-    usbStatus = text(overlay, "Starting USB...", &lv_font_montserrat_12, kLcd, 14, 246, 212, LV_LABEL_LONG_DOT);
+    usbStatus = text(overlay, "Starting USB...", &lv_font_montserrat_12, kHi, 14, 246, 212, LV_LABEL_LONG_DOT);
     lv_obj_set_height(usbStatus, 30);
     pillButton(overlay, "Cancel", 12, 282, 216, false, [](lv_event_t *) { if (act.overlayDone) act.overlayDone(); });
 }
 void setUsbStatus(const char *t) { if (usbStatus) setText(usbStatus, t); }
+
+void openNotice(const char *title, const char *body) {
+    closeItemMenu();
+    openOverlay("");
+    lv_obj_t *t = text(overlay, title, &lv_font_montserrat_28, kInk, 10, 120, 220);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    t = text(overlay, body, &lv_font_montserrat_14, kMuted, 20, 164, 200);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+}
 
 void closeOverlay() {
     if (overlay) lv_obj_del(overlay);
@@ -462,4 +614,4 @@ void closeOverlay() {
     lv_obj_invalidate(lv_scr_act());
 }
 
-}  // namespace ui
+}

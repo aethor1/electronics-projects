@@ -4,13 +4,12 @@
 
 **Feature branch `feature/wifi-usb-upload`:** Wi-Fi upload with QR codes, USB drive
 mode, two physical buttons, an earbuds build, and a Mac companion app. `241abed` boots and
-plays on the board. **2026-11-20 update (not flashed yet):** upload-page fix (DNS +
-connectivity probes), on-screen volume saved across reboots, redesigned UI. What changed and
-what to check on the board: [ADD-MUSIC.md](ADD-MUSIC.md#2026-11-20-update-what-changed).
+plays on the board. **2026-12-13:** battery support, seek, shuffle, auto-next, playlists, new
+screens: [ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed).
 
 ![New UI, rendered from the firmware's UI code on a PC](docs/ui/overview.png)
 
-UI screenshots: `python tools/ui_preview/run.py` builds `src/PlayerUi.cpp` + LVGL on Linux with a
+UI screenshots: `python tools/ui_preview/run.py` builds `src/PlayerUi.cpp` + LVGL on a PC with a
 dummy display and writes `docs/ui/*.png` (2x pixel-doubled).
 
 **Local optimization branch:** the current changes are build/host-test checked,
@@ -52,11 +51,8 @@ published. To add songs, power off the player, use a card reader, and place MP3
 files in a `Music` folder on a FAT32 microSD. Safely eject the card from the PC
 before inserting it. Existing songs do not need the exact test-song filename.
 
-The scanner searches through four subdirectory levels, with 128 initial tracks.
-The file browser shows the first 128 entries in each folder. This prototype
-does not expose the card as a USB drive and does not upload songs wirelessly.
-The progress bar tracks compressed file position, not a parsed song duration;
-there is no seek control. At the end of a track, Play restarts it.
+The scanner searches through four subdirectory levels and stops at 512 songs.
+Songs can also be added over USB or Wi-Fi, see [ADD-MUSIC.md](ADD-MUSIC.md).
 
 For the original test only, an existing MP3 was placed in internal LittleFS as
 `/test.mp3`. On startup, if that exact file is present, the firmware can copy it
@@ -75,10 +71,14 @@ fallback. SHA-256 of the original MP3:
 | Touch SDA / SCL / interrupt / reset | 1 / 3 / 4 / 2 |
 | SDMMC CLK / CMD / D0 / D3 | 14 / 17 / 16 / 21 |
 | Audio BCLK / LRCK / data | 48 / 38 / 47 |
-| Battery latch control | 7; held low in this USB-only test |
+| Battery latch (high = stay on) | 7 |
+| Power button (low = pressed) | 6 |
+| Battery voltage (divided by 3) | 8 |
 
 SDMMC uses one-bit mode with D3 held high. Touch auto-detects CST328/CST3530.
-Do not connect headphones directly to the stock bridged speaker terminals.
+Earbuds are mono, wired to the bridged speaker output with the jack sleeve isolated from
+board ground. Flash the `earbuds` build first: the speaker build is far too loud for ears. See
+[PROJECT-STATUS.md](PROJECT-STATUS.md).
 
 ## Rebuild
 

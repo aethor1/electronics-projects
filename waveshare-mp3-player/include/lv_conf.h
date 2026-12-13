@@ -3,6 +3,7 @@
 #include <stdint.h>
 #define LV_COLOR_DEPTH 16
 #define LV_COLOR_16_SWAP 1
+#define LV_USE_LARGE_COORD 1
 #define LV_MEM_SIZE (96U * 1024U)
 #define LV_DISP_DEF_REFR_PERIOD 20
 #define LV_INDEV_DEF_READ_PERIOD 15

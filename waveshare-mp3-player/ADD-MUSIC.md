@@ -1,5 +1,29 @@
 # Add music, buttons, earbuds (feature branch)
 
+## 2026-12-13 update: what changed
+
+| Area | Now |
+| --- | --- |
+| Power | GPIO7 is driven high first thing at boot, so the board stays on after BAT_PWR is released. Tap = screen off/on, hold 1.5 s = power off |
+| Battery | GPIO8 voltage gives %, time left and time to full on the Info tab. Starts from guesses (120 mA playing, 1.5 A charging) and learns the real numbers. Shuts down after 15 s under 3.30 V |
+| Seek | Drag the bar on Now Playing. Lengths come from each song's Xing header |
+| Playing | Next song starts by itself. Shuffle is saved. A song that fails to open is skipped, 3 in a row at most |
+| Library | Up to 512 songs (was 128), title + artist rows. The artist is the folder name, or the part before " - " |
+| Playlists | `.m3u8` files in `/Playlists` on the card show up in the Songs tab. Nothing writes them yet; the companion app will |
+| Queue | Written but hidden (`kQueueEnabled = false`) until the companion app decides what is turned on |
+| Screens | Deeper purple, Apps tab (empty), file size removed, time left on the right |
+
+There is no delete button on the player. That belongs to the companion app as an option.
+
+**Checked on the board (USB power, speaker build):** 201 songs listed, boot in 1.9 s, seek while playing and
+paused, next song starting by itself, shuffle and previous, 24 spot checks of starting and seeking, all new screens,
+USB drive copy of 200 songs with eject and restart. **Not checked:** anything on battery, the power button, dragging
+the bar by finger, earbuds, side buttons.
+
+The battery % cannot tell "no pack plugged in" apart from "charging": with USB only, ignore the number.
+
+Serial commands added: `battery`, `seek <seconds>`, `shuffle`, `volume <0-100>`, `songs`, `playlists`, `open <row>`, `apps`, `power-off`.
+
 **Status:** `241abed` was flashed by the owner on 2026-11-20: boots, plays from SD, `wifi-on`
 starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compile + host-test
 + screenshot checked only. Known-good hardware baseline: `8f03337`.
@@ -35,7 +59,7 @@ starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compi
    count; only page/API requests do).
 4. Volume: slider feel, level after reboot, no distortion at 100 with the knob all the way up
    (if it distorts, lower `kSpeakerMaxGainQ12`), and VolumeUp/VolumeDown if mapped.
-5. Earbuds build: boots at most at its default (74 = old 2/64) and never above 5/64.
+5. Earbuds build: boots at most at its default (74 = 65/4096) and never above 160/4096.
 6. New UI on the real LCD: colors, pixel font legibility, touch targets (nav, slider), QR
    scanning distance, LVGL heap with a 128-file folder (`status` heap; preview: 60 KB of 96 KB).
 
@@ -46,8 +70,8 @@ starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compi
 - Only the audio task changes the gain (`SET_VOLUME` command); the UI just queues it.
 - Speaker: default **54** (= old 5/64, +0.05 dB), max = **-6 dB** below full scale (6.4x the old
   fixed level). No boost above unity.
-- Earbuds: 100 on the slider = the old hard cap 5/64 (compile-time checked), default **74**
-  (= old 2/64). Stored separately (`vol_ear`) and never restored above the default at boot.
+- Earbuds: 100 on the slider = the hard cap 160/4096 (compile-time checked), default **74**
+  (= 65/4096). Stored separately (`vol_ear`) and never restored above the default at boot.
 - **The analog knob still sets the ceiling after the DAC.** Turn it fully up to let the slider
   cover the whole range.
 
@@ -118,10 +142,11 @@ wake it. Debounce 25 ms. Ignored while Wi-Fi/USB mode is open.
 
 ## Earbuds build
 
-`platformio.exe run -e earbuds`: stereo output (speaker build stays mono). Volume slider tops
-out at the old ceiling 5/64 (`kEarbudMaxGainQ6`, compile-time checked) and starts at the old
-2/64. ESP8266Audio's `SetGain` is a no-op, so nothing can bypass the cap. **Start with the knob
-at its lowest; the cap value needs a real listening/dummy-load check.**
+`platformio.exe run -e earbuds`: mono, for earbuds wired across the bridged speaker output. The
+bridge doubles the voltage, so the cap is half the old one: 160/4096 (`kEarbudMaxGainQ12`,
+compile-time checked), starting at 65/4096. ESP8266Audio's `SetGain` is a no-op, so nothing can
+bypass the cap. **Start with the knob at its lowest; the cap value needs a real
+listening/dummy-load check.** Never put earbuds on the speaker build.
 
 ## Serial commands added
 
@@ -148,5 +173,5 @@ escaping, 5-min timeout (incl. `millis()` wrap) and button click/double/long/bou
    upload speed, phone-lock interruptions, the 5-min timeout.
 2. USB drive: Finder/Explorer mount, copy, eject → restart, COM port comes back.
 3. Buttons: bounce, double-click feel, booting with a button held.
-4. Earbud loudness at the cap; left/right order.
+4. Earbud loudness at the cap, on the mono build.
 5. The Mac app: [mac-app/README.md](mac-app/README.md) (written on Windows, never compiled).

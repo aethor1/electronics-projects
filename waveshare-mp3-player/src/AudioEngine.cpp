@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 #include "BatchedI2S.h"
 #include "BufferedSource.h"
+#include "PlaybackCore.h"
 #include <AudioFileSourceFS.h>
 #include <AudioGeneratorMP3.h>
 #include <LittleFS.h>
@@ -39,8 +40,8 @@ void worker(void *) {
     AudioState state;
     state.gainQ12=output.gainQ12();
     bool attached=false;
-    uint32_t lastTick=millis(), publishedAt=0;
-    uint64_t activeMs=0;
+    uint32_t publishedAt=0, baseMs=0;
+    player::Mp3Info info;
     auto publish=[&](bool notify) {
         xSemaphoreTake(stateLock,portMAX_DELAY); shared=state; xSemaphoreGive(stateLock);
         publishedAt=millis();
@@ -53,34 +54,51 @@ void worker(void *) {
         if(source) source->close();
     };
     auto fail=[&](const char *message) {
-        stop(); state.running=false; state.paused=false; state.failed=true;
+        stop(); state.running=false; state.paused=false; state.failed=true; ++state.fails;
         strlcpy(state.error,message,sizeof(state.error));
     };
-    auto start=[&](const char *path,bool sd,uint32_t offset,uint32_t elapsed) {
+    auto start=[&](const char *path,bool sd,uint32_t positionMs,bool paused) {
         const AudioState kept=state;
         stop(); state=AudioState{}; state.sd=sd; state.releases=kept.releases;
+        state.ends=kept.ends; state.fails=kept.fails;
         state.volume=kept.volume; state.gainQ12=kept.gainQ12;
         strlcpy(state.path,path,sizeof(state.path));
         source=sd ? &sdSource : &flashSource;
-        activeMs=0; lastTick=millis();
+        baseMs=0;
         if(!source->open(path)) { fail("Cannot open this song."); return; }
         state.bytes=source->getSize();
         if(!state.bytes || !skipTags(*source)) { fail("Invalid or truncated MP3 tag."); return; }
-        if(offset>source->getPos() && offset<state.bytes && source->seek(int32_t(offset),SEEK_SET)) activeMs=uint64_t(elapsed)*1000;
+        const uint32_t audioStart=source->getPos();
+        const uint32_t probed=source->read(compressedMemory,4096);
+        info=player::readMp3Info(compressedMemory,probed,audioStart,state.bytes);
+        state.durationMs=info.durationMs;
+        uint32_t from=audioStart;
+        if(positionMs && info.durationMs) {
+            if(positionMs>=info.durationMs) positionMs=info.durationMs-1;
+            const uint32_t target=player::mp3OffsetAt(info,positionMs);
+            if(source->seek(int32_t(target),SEEK_SET)) {
+                const uint32_t bytes=source->read(compressedMemory,4096);
+                player::Mp3Frame frame;
+                const size_t at=player::findMp3Frame(compressedMemory,bytes,frame);
+                from=target+(at<bytes ? at : 0); baseMs=positionMs;
+            }
+        }
+        if(!source->seek(int32_t(from),SEEK_SET)) { fail("Cannot read this song."); return; }
         buffered.reset(new(std::nothrow) BufferedSource(*source,compressedMemory,sizeof(compressedMemory)));
         if(!buffered) { fail("Not enough memory to start audio."); return; }
         attached=true;
         if(!decoder.begin(buffered.get(),&output)) { fail("Audio decoder or I2S could not start."); return; }
-        state.running=true;
+        state.running=true; state.position=from; state.elapsedMs=baseMs;
+        if(paused) {
+            if(output.pause(true)) state.paused=true;
+            else fail("I2S pause/resume failed.");
+        }
     };
     for(;;) {
         // Inactive playback blocks here indefinitely instead of polling at 200 Hz.
         AudioCommand command;
         const TickType_t wait=state.running && !state.paused ? 0 : portMAX_DELAY;
         const bool received=xQueueReceive(commands,&command,wait)==pdTRUE;
-        uint32_t now=millis();
-        if(state.running && !state.paused) activeMs+=uint32_t(now-lastTick);
-        lastTick=now;
         if(received) {
             do {
                 if(command.action==SET_VOLUME) {
@@ -88,10 +106,16 @@ void worker(void *) {
                     output.setVolume(state.volume); state.gainQ12=output.gainQ12();
                 } else if(command.action==RELEASE) {
                     stop(); state.running=false; state.paused=false; ++state.releases;
-                } else if(command.action==START) start(command.path,command.sd,command.offset,command.elapsed);
+                } else if(command.action==START) start(command.path,command.sd,command.positionMs,command.paused);
+                else if(command.action==SEEK) {
+                    if(state.path[0] && !state.failed) {
+                        char path[player::kMaxPath]; strlcpy(path,state.path,sizeof(path));
+                        const bool sd=state.sd, hold=!state.running || state.paused; start(path,sd,command.positionMs,hold);
+                    }
+                }
                 else if(!state.running && state.path[0] && command.action!=PAUSE) {
                     char path[player::kMaxPath]; strlcpy(path,state.path,sizeof(path));
-                    const bool sd=state.sd; start(path,sd,0,0);
+                    const bool sd=state.sd; start(path,sd,0,false);
                 } else if(state.running) {
                     const bool paused=command.action==TOGGLE ? !state.paused : command.action==PAUSE;
                     if(paused!=state.paused) {
@@ -100,7 +124,6 @@ void worker(void *) {
                     }
                 }
             } while(xQueueReceive(commands,&command,0)==pdTRUE);
-            state.elapsed=uint32_t(activeMs/1000);
             publish(true);
         }
         if(state.running && !state.paused) {
@@ -108,6 +131,8 @@ void worker(void *) {
             const bool more=decoder.loop();
             state.position=buffered->getPos(); state.readCalls=buffered->readCalls();
             state.frames=output.frames(); state.writes=output.writes();
+            state.elapsedMs=baseMs+uint32_t(uint64_t(state.frames)*1000/output.sampleRate());
+            if(state.durationMs && state.elapsedMs>state.durationMs) state.elapsedMs=state.durationMs;
             if(output.failed()) fail("I2S write failed.");
             else if(!more) {
                 output.flush();
@@ -118,14 +143,13 @@ void worker(void *) {
                     const uint32_t rate=output.sampleRate();
                     const uint32_t drainMs=(player::kDmaBuffers*player::kDmaFrames*1000UL+rate-1)/rate+2;
                     vTaskDelay(pdMS_TO_TICKS(drainMs));
-                    stop(); state.running=false; state.paused=false; state.position=state.bytes;
+                    stop(); state.running=false; state.paused=false; state.position=state.bytes; state.elapsedMs=state.durationMs; ++state.ends;
                 }
                 publish(true);
             }
             // One yield per 512-frame slice rather than one per sample-buffer retry.
             vTaskDelay(1);
         }
-        state.elapsed=uint32_t(activeMs/1000);
         if(millis()-publishedAt>=player::kStatePublishMs) publish(false);
     }
 }

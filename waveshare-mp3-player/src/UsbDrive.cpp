@@ -54,6 +54,7 @@ bool begin(const char **error) {
 
     // Marker + Music folder through the normal filesystem, closed (synced) before export.
     if (!SD_MMC.exists(player::kMusicFolder)) SD_MMC.mkdir(player::kMusicFolder);
+    if (!SD_MMC.exists(player::kPlaylistFolder)) SD_MMC.mkdir(player::kPlaylistFolder);
     File marker = SD_MMC.open(player::kDriveMarkerFile, FILE_WRITE);
     if (marker) {
         marker.print("Addy's MP3 Player. The Mac app copies songs into /Music.\n");

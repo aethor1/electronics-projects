@@ -1,6 +1,8 @@
 #include "PlayerCore.h"
 #include "TransferCore.h"
 #include "ButtonCore.h"
+#include "PlaybackCore.h"
+#include "BatteryCore.h"
 #include "BatchedI2S.h"
 #include "vendor/Display_ST7789.h"
 #include <algorithm>
@@ -133,8 +135,8 @@ static void testVolume() {
     }
     auto dB=[](double a,double b){ return 20*std::log10(a/b); };
     check(std::fabs(dB(volumeGainQ12(kSpeakerDefaultVolume,kSpeakerMaxGainQ12),5*64))<0.25,"speaker default = old 5/64 loudness");
-    check(std::fabs(dB(volumeGainQ12(kEarbudDefaultVolume,kEarbudMaxGainQ12),2*64))<0.25,"earbud default = old 2/64 loudness");
-    check(kEarbudMaxGainQ12==kEarbudMaxGainQ6*64 && kEarbudMaxGainQ12==320,"earbud cap unchanged (5/64)");
+    check(std::fabs(dB(volumeGainQ12(kEarbudDefaultVolume,kEarbudMaxGainQ12),64))<0.25,"earbud default = 1/64 (bridged output doubles the voltage)");
+    check(kEarbudMaxGainQ12==160,"earbud cap is 2.5/64 for the bridged mono jack");
     check(kSpeakerMaxGainQ12<=kUnityGainQ12,"speaker never above unity");
     check(std::fabs(dB(volumeGainQ12(50,4096),4096)+18.06)<0.1,"half volume is about -18 dB");
     BatchedI2S output;
@@ -249,7 +251,115 @@ static void testButtons() {
     { ButtonGesture b(t); auto e=run(b,{{100,true},{180,false},{800,true},{880,false}},2000);
       check(e.size()==2 && e[0]==ButtonEvent::Single && e[1]==ButtonEvent::Single,"slow clicks are two singles"); }
 }
+static std::vector<uint8_t> xingSong(unsigned frames,bool toc) {
+    const unsigned size=384;
+    std::vector<uint8_t> song(size*(frames+1));
+    for(unsigned i=0;i<=frames;++i) {
+        uint8_t *h=&song[i*size]; h[0]=0xFF; h[1]=0xFB; h[2]=0x94; h[3]=0x00;
+    }
+    uint8_t *tag=&song[4+32];
+    memcpy(tag,"Xing",4); tag[7]=toc?7:3;
+    auto put=[&](uint8_t *p,uint32_t v){ p[0]=v>>24; p[1]=v>>16; p[2]=v>>8; p[3]=v; };
+    put(tag+8,frames); put(tag+12,uint32_t(song.size()));
+    if(toc) for(int i=0;i<100;++i) tag[16+i]=uint8_t(i*256/100);
+    return song;
+}
+static void testSongInfo() {
+    using namespace player;
+    for(bool toc : {false,true}) {
+        const auto song=xingSong(1000,toc);
+        const Mp3Info info=readMp3Info(song.data(),4096,5000,uint32_t(5000+song.size()));
+        check(info.durationMs==24000 && info.audioStart==5000 && info.hasToc==toc,"Xing duration and table");
+        check(mp3OffsetAt(info,0)==5000,"seek to zero lands on the first frame");
+        uint32_t last=0;
+        for(uint32_t ms=0;ms<=30000;ms+=37) {
+            const uint32_t at=mp3OffsetAt(info,ms);
+            check(at>=last && at<5000+song.size(),"seek offsets rise and stay inside the file"); last=at;
+            const double wanted=5000+double(song.size())*std::min<uint32_t>(ms,23999)/24000;
+            check(std::fabs(at-wanted)<song.size()*0.011,"seek lands within about 1 percent");
+        }
+    }
+    auto song=xingSong(100,false);
+    Mp3Frame frame;
+    check(findMp3Frame(song.data()+200,4000,frame)==184 && frame.sampleRate==48000 && frame.bitrate==128000,"frame search re-aligns after a jump");
+    memcpy(&song[36],"none",4);
+    check(readMp3Info(song.data(),4096,0,uint32_t(song.size())).durationMs==song.size()*8000/128000,"constant bitrate estimate without a Xing tag");
+    const std::vector<uint8_t> junk(4096,0x55);
+    check(readMp3Info(junk.data(),junk.size(),0,4096).durationMs==0,"no frame means unknown length");
+    check(readMp3Info(junk.data(),0,0,0).durationMs==0,"empty read is harmless");
+}
+static void testNames() {
+    using namespace player;
+    check(displayText("\xc3\xa9\xc3\xa8\xc3\xbb\xc3\x89 \xe2\x98\x85 \xe2\x99\xa5 \xe2\x80\x99")=="eeuE * <3 '","accents and symbols the font lacks");
+    check(displayText("\xc3")=="" && displayText("a\xe2\x98")=="a","cut-off UTF-8 is dropped safely");
+    for(uint32_t c=0xC0;c<=0xFF;++c) {
+        const char text[]={char(0xC0|(c>>6)),char(0x80|(c&0x3F)),0};
+        const std::string shown=displayText(text);
+        check(!shown.empty() && shown[0]>=0x20 && shown[0]<0x7F,"every Latin-1 letter maps to ASCII");
+    }
+    TrackNames n=trackNames("/Music/Arctic Monkeys/505.mp3");
+    check(n.artist=="Arctic Monkeys" && n.title=="505","artist from the folder");
+    n=trackNames("/Music/TLC - No Scrubs.mp3");
+    check(n.artist=="TLC" && n.title=="No Scrubs","artist from the file name");
+    n=trackNames("/Music/TLC/TLC - No Scrubs.MP3");
+    check(n.artist=="TLC" && n.title=="No Scrubs","folder artist not repeated");
+    n=trackNames("/Music/Intro.mp3");
+    check(n.artist.empty() && n.title=="Intro","unknown artist stays empty");
+    check(trackNames("").title.empty(),"no song");
+    check(m3uTrackPath("../Music/SZA/Good Days.mp3\r\n","/Playlists")=="/Music/SZA/Good Days.mp3","relative playlist entry");
+    check(m3uTrackPath("\xEF\xBB\xBF/Music/a.mp3","/Playlists")=="/Music/a.mp3","byte order mark");
+    check(m3uTrackPath("D:\\Music\\a.mp3","/Playlists")=="/Music/a.mp3","Windows playlist entry");
+    check(m3uTrackPath("#EXTM3U","/Playlists").empty() && m3uTrackPath("  ","/Playlists").empty(),"comments and blanks skipped");
+    check(m3uTrackPath("../../../x.mp3","/Playlists")=="/x.mp3","cannot climb above the card");
+}
+static void testOrder() {
+    using namespace player;
+    PlayOrder order;
+    order.reset(5,3,false,1);
+    check(order.step(1)==4 && order.step(1)==0 && order.step(-1)==4,"plain order wraps both ways");
+    for(uint32_t seed=0;seed<200;++seed) {
+        order.reset(172,seed%172,true,seed);
+        check(order.position()==seed%172,"shuffle keeps the current song");
+        std::vector<bool> seen(172); seen[order.position()]=true;
+        for(int i=1;i<172;++i) { const size_t at=order.step(1); check(!seen[at],"no repeats in one shuffle pass"); seen[at]=true; }
+        const size_t last=order.position(); order.step(-1);
+        check(order.step(1)==last,"previous then next returns");
+    }
+    order.reset(0,0,true,1); check(order.step(1)==0 && order.position()==0,"empty library");
+    order.reset(1,0,true,1); check(order.step(1)==0 && order.step(-1)==0,"single song");
+}
+static void testBattery() {
+    using namespace player;
+    float last=-1;
+    for(int mv=3000;mv<=4300;++mv) { const float p=lipoPercent(float(mv)); check(p>=last && p>=0 && p<=100,"percent rises with voltage"); last=p; }
+    uint32_t now=0;
+    auto run=[&](BatteryModel &b,float mv,bool host,uint32_t ms){ for(uint32_t end=now+ms;now<end;now+=2000) b.update(now,mv,host); };
+    { BatteryModel b; run(b,3840,false,60000);
+      check(!b.powered() && b.shownPercent()>=48 && b.shownPercent()<=56,"half charge on battery");
+      const unsigned left=b.minutesLeft(); check(left>600 && left<900,"time left uses the default 120 mA");
+      run(b,3930,false,30000); check(b.powered(),"wall charger seen as a voltage step");
+      const int before=b.shownPercent(); check(before>=48 && before<=58,"percent does not jump when charging starts");
+      check(b.minutesToFull()>60 && b.minutesToFull()<180,"time to full is sensible");
+      run(b,3840,false,30000); check(!b.powered(),"unplugging seen as a voltage drop"); }
+    { BatteryModel b; run(b,3900,true,20000); check(b.powered(),"computer USB means charging");
+      run(b,3830,false,20000); check(!b.powered(),"computer unplugged"); }
+    { BatteryModel b; run(b,3290,false,10000); check(!b.empty(),"a short dip does not shut down");
+      run(b,3600,false,30000); check(!b.empty(),"recovery clears the timer");
+      run(b,3250,false,40000); check(b.empty() && b.low(),"a sustained low voltage shuts down"); }
+    { BatteryModel b; run(b,200,false,120000); check(!b.empty(),"no pack connected never shuts down"); }
+    { BatteryModel b; run(b,3250,true,60000); check(!b.empty(),"never shuts down on USB power"); }
+    { BatteryModel b; run(b,3800,true,20000); run(b,4190,true,4*3600000); check(b.full() && b.shownPercent()==100 && b.minutesToFull()==0,"reaches full while charging"); }
+    { BatteryModel b; now=UINT32_MAX-30000; for(int i=0;i<60;++i,now+=2000) b.update(now,3840,false); check(!b.empty() && !b.powered(),"handles millis wrap"); now=0; }
+    { BatteryModel b; float mv=4100; for(int i=0;i<9*1800;++i,now+=2000) { mv-=0.03f; b.update(now,mv,false); }
+      check(b.takeLearned() && !b.takeLearned(),"learns the real drain once per save");
+      check(b.dischargeMa()>=30 && b.dischargeMa()<=500,"learned drain stays plausible");
+      BatteryModel c; c.setLearned(5,9000); check(c.dischargeMa()==120 && c.chargeMa()==1500,"bad saved values ignored"); }
+    char text[24];
+    auto shown=[&](unsigned m){ batteryTimeText(text,sizeof(text),m); return std::string(text); };
+    check(shown(7)=="7 min" && shown(43)=="45 min" && shown(60)=="1 h" && shown(134)=="2 h 15 min" && shown(1423)=="24 h","time text");
+}
 int main() {
     testPolicy(); testTags(); testReadAhead(); testBatch(); testPcm(); testVolume(); testActualAudioOutput(); testActualLcd(); testTransfer(); testButtons();
-    std::cout<<"PASS: core, PCM fidelity, volume curve/cap, short writes, I2S lifecycle, ID3 bounds, read-ahead, sleep/wake, LCD protocol, upload names, buttons\n";
+    testSongInfo(); testNames(); testOrder(); testBattery();
+    std::cout<<"PASS: core, PCM fidelity, volume curve/cap, short writes, I2S lifecycle, ID3 bounds, read-ahead, sleep/wake, LCD protocol, upload names, buttons, seek, names, shuffle, battery\n";
 }

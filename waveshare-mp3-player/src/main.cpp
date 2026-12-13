@@ -11,8 +11,10 @@
 #include <string>
 #include "AudioEngine.h"
 #include "ButtonCore.h"
+#include "PlaybackCore.h"
 #include "PlayerCore.h"
 #include "PlayerUi.h"
+#include "Power.h"
 #include "TransferCore.h"
 #include "UsbDrive.h"
 #include "WifiUpload.h"
@@ -35,7 +37,6 @@ static lv_color_t drawPixels[240 * 24];
 struct Track { String path; bool sd; };
 static std::vector<Track> tracks;
 static int selectedTrack = 0;
-static const char *const kLibraryTitle = "ALL SONGS";
 // Add music: Wi-Fi upload or USB drive. While either is active, playback controls,
 // the file browser and the buttons are ignored, and the screen stays awake.
 enum class Transfer : uint8_t { None, Wifi, Usb };
@@ -44,8 +45,8 @@ static bool transferExitRequested, usbCancelArmed;
 static uint32_t transferStartedAt, transferUiAt, usbEjectedAt;
 static TaskHandle_t uiTaskHandle;
 static bool resumeAfterWifi;
-constexpr uint32_t kUsbResumeMagic=0x52534D31;
-struct UsbResume { uint32_t magic; bool sd; uint32_t offset, elapsed; char path[player::kMaxPath]; };
+constexpr uint32_t kUsbResumeMagic=0x52534D32;
+struct UsbResume { uint32_t magic; uint32_t positionMs; char path[player::kMaxPath]; };
 RTC_NOINIT_ATTR static UsbResume usbResume;
 // On-screen volume, saved in NVS 1.5 s after the last change (not on every slider step).
 // Earbuds use their own key, so a speaker-build level never carries over.
@@ -148,13 +149,14 @@ static void scanMusic(const String &path, int depth=0) {
     }
     File directory = SD_MMC.open(path);
     if (!directory || !directory.isDirectory()) return;
-    File file;
-    while (tracks.size() < player::kMaxTracks && (file = directory.openNextFile())) {
+    while (tracks.size() < player::kMaxTracks) {
+        bool subdir = false;
+        const String name = basenameOf(directory.getNextFileName(&subdir));
+        if (!name.length()) break;
         if (++scannedEntries > player::kMaxScanEntries || millis()-scanStartedAt >= player::kMaxScanMs) {
-            scanLimited=true; file.close(); break;
+            scanLimited=true; break;
         }
-        String full = path == "/" ? "/" + basenameOf(file.name()) : path + "/" + basenameOf(file.name());
-        bool subdir = file.isDirectory(); file.close();
+        String full = path == "/" ? "/" + name : path + "/" + name;
         // Skip dot entries: macOS copies leave "._Song.mp3" metadata files that are not MP3s.
         const bool hidden = basenameOf(full).startsWith(".");
         if (subdir && !hidden) scanMusic(full, depth+1);
@@ -169,9 +171,9 @@ static void sendAction(Action action) {
     AudioCommand c = {}; c.action = action;
     if (!audioSend(c)) ui::setMessage("Busy; try again.");
 }
-static bool playPath(const String &path,bool sd,uint32_t offset=0,uint32_t elapsed=0) {
+static bool playPath(const String &path,bool sd,uint32_t positionMs=0,bool paused=false) {
     if (!audioReady || booting || transfer!=Transfer::None || path.length()>=player::kMaxPath) return false;
-    AudioCommand c = {}; c.action=START; c.sd=sd; c.offset=offset; c.elapsed=elapsed;
+    AudioCommand c = {}; c.action=START; c.sd=sd; c.positionMs=positionMs; c.paused=paused;
     strlcpy(c.path,path.c_str(),sizeof(c.path));
     lastActivity=millis();
     if(!audioSend(c)) return false;
@@ -194,13 +196,69 @@ static void loadVolume() {
     if(PLAYER_EARBUDS && level>player::kDefaultVolume) level=player::kDefaultVolume; // never boot louder in earbuds
     setVolumeLevel(level); volumeDirty=false;
 }
-static void populateBrowser();
-static void playTrack(int index) {
-    if (booting || tracks.empty()) return;
-    selectedTrack = (index + int(tracks.size())) % tracks.size();
-    if (!playPath(tracks[selectedTrack].path,tracks[selectedTrack].sd) && uiReady)
-        ui::setMessage("Cannot queue this song.");
-    if (uiReady) populateBrowser();
+static player::PlayOrder order;
+static bool shuffleOn, playingQueued;
+struct Playlist { String name; std::vector<uint16_t> songs; };
+static std::vector<Playlist> playlists;
+static int playingPlaylist=-1, openPlaylist=-1;
+static std::vector<uint16_t> queued;
+static ui::Segment segment=ui::kSongs;
+static size_t menuTrack, menuRow;
+static uint32_t seenEnds, seenFails, failStreak;
+static bool startedPaused;
+static void populateBrowser(bool toTop=false);
+static size_t sourceSize() { return playingPlaylist<0 ? tracks.size() : playlists[playingPlaylist].songs.size(); }
+static int sourceTrack(size_t position) {
+    if(position>=sourceSize()) return -1;
+    return playingPlaylist<0 ? int(position) : playlists[playingPlaylist].songs[position];
+}
+static void setSource(int playlist,size_t position) {
+    playingPlaylist=playlist; playingQueued=false;
+    order.reset(sourceSize(),position,shuffleOn,esp_random());
+}
+static void orderAround(int track) {
+    size_t position=0;
+    for(size_t i=0;i<sourceSize();++i) if(sourceTrack(i)==track) { position=i; break; }
+    order.reset(sourceSize(),position,shuffleOn,esp_random());
+}
+static void startTrack(int track,uint32_t positionMs=0,bool paused=false) {
+    if(booting || track<0 || track>=int(tracks.size())) return;
+    selectedTrack=track; startedPaused=paused;
+    if(!playPath(tracks[track].path,tracks[track].sd,positionMs,paused) && uiReady) ui::setMessage("Cannot queue this song.");
+    if(uiReady) populateBrowser();
+}
+static void stepTrack(int direction,bool paused=false) {
+    if(booting || tracks.empty()) return;
+    if(direction>0 && !queued.empty()) {
+        const int track=queued.front(); queued.erase(queued.begin());
+        playingQueued=true; startTrack(track,0,paused); return;
+    }
+    if(!sourceSize()) setSource(-1,0);
+    const bool returning=direction<0 && playingQueued;
+    playingQueued=false;
+    startTrack(sourceTrack(returning ? order.position() : order.step(direction)),0,paused);
+}
+static void userStep(int direction) { failStreak=0; stepTrack(direction); }
+static void toggleShuffle() {
+    shuffleOn=!shuffleOn; lastActivity=millis();
+    prefs.putBool("shuffle",shuffleOn);
+    if(playingQueued) order.reset(sourceSize(),order.position(),shuffleOn,esp_random());
+    else orderAround(selectedTrack);
+}
+static void seekTo(uint32_t ms) {
+    lastActivity=millis();
+    if(!audioReady || booting || transfer!=Transfer::None) return;
+    AudioCommand c={}; c.action=SEEK; c.positionMs=ms;
+    if(!audioSend(c)) ui::setMessage("Busy; try again.");
+}
+static void advanceWhenDone() {
+    if(booting || transfer!=Transfer::None) return;
+    const AudioState state=snapshot();
+    if(state.ends!=seenEnds) { seenEnds=state.ends; failStreak=0; stepTrack(1); }
+    else if(state.fails!=seenFails) {
+        seenFails=state.fails;
+        if(++failStreak<=3) stepTrack(1,startedPaused);
+    }
 }
 static void flushDisplay(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels) {
     if (screenPixels) {
@@ -241,40 +299,157 @@ static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
     wasPressed = pressed;
     if(touchDevice) lv_timer_set_period(touchDevice->driver->read_timer,pressed?15:player::kTouchFallbackMs);
 }
-static void populateBrowser();
+static void updateStorage();
+static int rowTrack(size_t index) {
+    if(segment==ui::kQueue) return index<queued.size() ? queued[index] : -1;
+    if(segment==ui::kPlaylists) {
+        if(openPlaylist<0) return -1;
+        const auto &songs=playlists[openPlaylist].songs;
+        return index<songs.size() ? songs[index] : -1;
+    }
+    return index<tracks.size() ? int(index) : -1;
+}
+static void describeItem(size_t index,std::string &title,std::string &detail) {
+    if(segment==ui::kPlaylists && openPlaylist<0) {
+        if(index>=playlists.size()) return;
+        title=player::displayText(playlists[index].name.c_str());
+        const unsigned count=playlists[index].songs.size();
+        char text[24]; snprintf(text,sizeof(text),"%u song%s",count,count==1?"":"s"); detail=text;
+        return;
+    }
+    const int track=rowTrack(index);
+    if(track<0 || track>=int(tracks.size())) return;
+    player::TrackNames names=player::trackNames(tracks[track].path.c_str());
+    title=names.title; detail=names.artist;
+}
 static void openItem(size_t index) {
-    if (index>=tracks.size() || transfer!=Transfer::None) return;
-    playTrack(int(index));
+    if(transfer!=Transfer::None || booting) return;
+    failStreak=0;
+    if(segment==ui::kPlaylists && openPlaylist<0) {
+        if(index<playlists.size()) { openPlaylist=int(index); populateBrowser(true); }
+        return;
+    }
+    const int track=rowTrack(index);
+    if(track<0) return;
+    if(segment==ui::kQueue) { queued.erase(queued.begin()+index); playingQueued=true; }
+    else setSource(segment==ui::kPlaylists ? openPlaylist : -1,index);
+    startTrack(track);
     ui::showTab(ui::kPlayer);
 }
-static void populateBrowser() {
-    if (booting) { ui::setFiles(kLibraryTitle,{},"Reading microSD..."); return; }
-    if (!sdReady && tracks.empty()) { ui::setFiles(kLibraryTitle,{},"microSD could not be mounted."); return; }
-    const String playing=selectedTrack<int(tracks.size()) ? tracks[selectedTrack].path : "";
-    std::vector<ui::FileItem> items; items.reserve(tracks.size());
-    for (const Track &t : tracks) {
-        String name=basenameOf(t.path);
-        if (isMp3(name)) name.remove(name.length()-4);
-        items.push_back({name.c_str(),false,t.path==playing});
-    }
-    String count=String(tracks.size())+(tracks.size()==1?" SONG":" SONGS")+" - TAP ONE TO PLAY";
-    if(scanLimited || tracks.size()>=player::kMaxTracks) count="FIRST "+String(tracks.size())+" SONGS SHOWN";
-    ui::setFiles(kLibraryTitle,items,tracks.empty()?"No songs yet. Use ADD to load some.":count.c_str());
+static void itemMenu(size_t index) {
+    const int track=rowTrack(index);
+    if(track<0 || transfer!=Transfer::None) return;
+    menuTrack=track; menuRow=index;
+    const player::TrackNames names=player::trackNames(tracks[track].path.c_str());
+    ui::openItemMenu(names.title.c_str(),names.artist.c_str(),segment==ui::kQueue);
 }
+static bool releaseAudio() {
+    if(!audioReady) return true;
+    const uint32_t before=snapshot().releases;
+    AudioCommand c={}; c.action=RELEASE;
+    if(!audioSend(c)) return false;
+    for(int i=0; i<200 && snapshot().releases==before; ++i) delay(10);
+    return snapshot().releases!=before;
+}
+static void menuAction(ui::MenuAction action) {
+    lastActivity=millis();
+    if(menuTrack>=tracks.size()) return;
+    using M=ui::MenuAction;
+    if(action==M::RemoveFromQueue) { if(menuRow<queued.size()) queued.erase(queued.begin()+menuRow); }
+    else if(queued.size()<player::kMaxQueue) {
+        if(action==M::PlayNext) queued.insert(queued.begin(),uint16_t(menuTrack));
+        else queued.push_back(uint16_t(menuTrack));
+    }
+    populateBrowser();
+}
+static void populateBrowser(bool toTop) {
+    ui::LibraryView view;
+    view.segment=segment; view.menus=view.queue=player::kQueueEnabled; view.playlists=!playlists.empty();
+    if(booting) { view.empty="Reading microSD..."; ui::setLibrary(view,true); return; }
+    char footer[40]="";
+    if(segment==ui::kSongs) {
+        view.count=tracks.size(); view.current=tracks.empty() ? -1 : selectedTrack;
+        view.empty=sdReady ? "No songs yet.\nUse ADD to load some." : "microSD could not be mounted.";
+        const bool limited=scanLimited || tracks.size()>=player::kMaxTracks;
+        snprintf(footer,sizeof(footer),"%s%u SONG%s",limited?"FIRST ":"",unsigned(tracks.size()),tracks.size()==1?"":"S");
+    } else if(segment==ui::kQueue) {
+        view.count=queued.size();
+        view.empty="Nothing queued.\nTap the dots next to a song to add it.";
+        snprintf(footer,sizeof(footer),"%u UP NEXT",unsigned(queued.size()));
+    } else if(openPlaylist<0) {
+        view.count=playlists.size(); view.current=playingPlaylist; view.menus=false;
+        view.empty="No playlists yet.";
+        snprintf(footer,sizeof(footer),"%u PLAYLIST%s",unsigned(playlists.size()),playlists.size()==1?"":"S");
+    } else {
+        const Playlist &list=playlists[openPlaylist];
+        static std::string name; name=player::displayText(list.name.c_str());
+        view.nested=name.c_str(); view.count=list.songs.size(); view.empty="This playlist is empty.";
+        if(playingPlaylist==openPlaylist && !playingQueued) view.current=int(order.position());
+        snprintf(footer,sizeof(footer),"%u SONG%s",unsigned(view.count),view.count==1?"":"S");
+    }
+    view.footer=footer;
+    ui::setLibrary(view,toTop);
+}
+static void loadPlaylists() {
+    playlists.clear(); playingPlaylist=openPlaylist=-1;
+    if(!sdReady || !SD_MMC.exists(player::kPlaylistFolder)) return;
+    File directory=SD_MMC.open(player::kPlaylistFolder);
+    if(!directory || !directory.isDirectory()) return;
+    std::vector<String> files;
+    for(;;) {
+        bool subdir=false;
+        const String name=basenameOf(directory.getNextFileName(&subdir));
+        if(!name.length()) break;
+        String lower=name; lower.toLowerCase();
+        if(!subdir && name[0]!='.' && (lower.endsWith(".m3u8") || lower.endsWith(".m3u")) && files.size()<player::kMaxPlaylists) files.push_back(name);
+    }
+    directory.close();
+    std::sort(files.begin(),files.end(),[](const String &a,const String &b){return strcasecmp(a.c_str(),b.c_str())<0;});
+    for(const String &name : files) {
+        File file=SD_MMC.open(String(player::kPlaylistFolder)+"/"+name);
+        if(!file) continue;
+        file.setTimeout(0);
+        Playlist list; list.name=name.substring(0,name.lastIndexOf('.'));
+        while(file.available() && list.songs.size()<player::kMaxTracks) {
+            const String line=file.readStringUntil('\n');
+            const std::string path=player::m3uTrackPath(line.c_str(),player::kPlaylistFolder);
+            if(path.empty()) continue;
+            const auto found=std::find_if(tracks.begin(),tracks.end(),[&](const Track &track){return !strcasecmp(track.path.c_str(),path.c_str());});
+            if(found!=tracks.end()) list.songs.push_back(uint16_t(found-tracks.begin()));
+        }
+        file.close();
+        playlists.push_back(list);
+        bootService();
+    }
+}
+static void sortTracks() {
+    std::sort(tracks.begin(),tracks.end(),[](const Track &a,const Track &b){
+        const int order=strcasecmp(a.path.c_str(),b.path.c_str());
+        return order ? order<0 : strcmp(a.path.c_str(),b.path.c_str())<0;
+    });
+}
+static void refreshBattery();
 static void createUI() {
     lv_init(); lv_disp_draw_buf_init(&drawBuffer,drawPixels,nullptr,240*24);
     static lv_disp_drv_t display; lv_disp_drv_init(&display);
     display.hor_res=240; display.ver_res=320; display.draw_buf=&drawBuffer; display.flush_cb=flushDisplay;
     lv_disp_t *disp=lv_disp_drv_register(&display);
     // Same theme call as tools/ui_preview; PlayerUi.cpp styles everything on top of it.
-    lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(0x8B5CF6),lv_color_hex(0xC9B8F0),true,&lv_font_montserrat_14));
+    lv_disp_set_theme(disp,lv_theme_default_init(disp,lv_color_hex(0x7C2DF2),lv_color_hex(0xC9A6FF),true,&lv_font_montserrat_14));
     static lv_indev_drv_t input; lv_indev_drv_init(&input);
     input.type=LV_INDEV_TYPE_POINTER; input.read_cb=readTouch; touchDevice=lv_indev_drv_register(&input);
     lv_timer_set_period(input.read_timer,player::kTouchFallbackMs);
     ui::Actions actions{};
-    actions.previous=[]{ playTrack(selectedTrack-1); };
+    actions.previous=[]{ userStep(-1); };
     actions.playPause=[]{ sendAction(TOGGLE); };
-    actions.next=[]{ playTrack(selectedTrack+1); };
+    actions.next=[]{ userStep(1); };
+    actions.shuffle=toggleShuffle;
+    actions.seek=[](uint16_t permille){ seekTo(uint32_t(uint64_t(snapshot().durationMs)*permille/1000)); };
+    actions.segment=[](ui::Segment chosen){ segment=chosen; openPlaylist=-1; populateBrowser(true); };
+    actions.back=[]{ openPlaylist=-1; populateBrowser(true); };
+    actions.describeItem=describeItem;
+    actions.itemMenu=itemMenu;
+    actions.menu=menuAction;
     actions.volume=[](uint8_t level){ lastActivity=millis(); setVolumeLevel(level); };
     actions.openItem=openItem;
     actions.addWifi=[]{ transferRequest=Transfer::Wifi; };
@@ -282,46 +457,44 @@ static void createUI() {
     actions.overlayDone=[]{ transferExitRequested=true; };
     ui::create(actions,usbdrive::supported(),volumeLevel);
     populateBrowser();
+    refreshBattery();
     uiReady=true;
     lv_refr_now(nullptr);
 }
 static void updateStorage() {
     ui::StorageInfo info;
-    info.sdReady=sdReady; info.totalBytes=sdTotal; info.usedBytes=sdUsed; info.songs=tracks.size();
-    info.note=importResult.c_str();
-    if(copiedSong) info.note+=std::string(" ")+importPath.c_str();
-    if(scanLimited) info.note+=" More files in Library.";
-    info.psramMiB=ESP.getPsramSize()/1048576.0f;
+    info.sdReady=sdReady; info.totalBytes=sdTotal; info.usedBytes=sdUsed; info.songs=tracks.size(); info.playlists=playlists.size();
+    if(scanLimited) info.note="Too many files on the card";
     ui::setStorage(info);
 }
 static void refreshPlayer() {
     if(booting || screenMode==player::ScreenMode::Off || ui::activeTab()!=ui::kPlayer) return;
     const AudioState state=snapshot();
-    static char oldPath[player::kMaxPath]={}, title[128]="", artist[96]="";
-    static bool oldSd=false, cached=false;
-    if(!cached || strcmp(oldPath,state.path) || oldSd!=state.sd) {
+    static char oldPath[player::kMaxPath]={};
+    static player::TrackNames names;
+    static bool cached=false;
+    if(!cached || strcmp(oldPath,state.path)) {
         cached=true;
-        strlcpy(oldPath,state.path,sizeof(oldPath)); oldSd=state.sd;
-        String name=basenameOf(String(state.path));
-        if(isMp3(name)) name.remove(name.length()-4);
-        if(!name.length()) { strlcpy(title,"No MP3 selected",sizeof(title)); artist[0]=0; }
-        else player::splitTrackName(name.c_str(),artist,sizeof(artist),title,sizeof(title));
-        if(!artist[0] && name.length()) { // no "Artist - Title": show where it lives
-            const String path=state.path; const int slash=path.lastIndexOf('/');
-            const String parent=slash>0 ? basenameOf(path.substring(0,slash)) : "";
-            strlcpy(artist,!state.sd?"Internal flash":parent.length()?parent.c_str():"microSD",sizeof(artist));
-        }
+        strlcpy(oldPath,state.path,sizeof(oldPath));
+        names=player::trackNames(state.path);
+        if(names.title.empty()) names.title="No songs yet";
     }
     ui::NowPlaying now;
-    now.title=title; now.artist=state.failed?state.error:artist;
+    now.title=names.title.c_str(); now.artist=state.failed?state.error:names.artist.c_str();
     now.state=state.failed?"ERROR":state.paused?"PAUSED":state.running?"PLAYING":"STOPPED";
-    char detail[16]; snprintf(detail,sizeof(detail),state.bytes?"%.2f MB":"",state.bytes/1e6); now.detail=detail;
-    now.playing=state.running&&!state.paused; now.elapsed=state.elapsed;
-    now.permille=state.bytes?uint64_t(state.position)*1000/state.bytes:0;
-    now.tracks=tracks.size();
-    now.track=selectedTrack>=0 && selectedTrack<int(tracks.size()) && tracks[selectedTrack].path==state.path ? selectedTrack+1 : 0;
-    if(!now.track) now.tracks=0;
+    now.playing=state.running&&!state.paused; now.shuffle=shuffleOn;
+    now.elapsedMs=state.elapsedMs; now.durationMs=state.durationMs;
+    if(selectedTrack<int(tracks.size()) && tracks[selectedTrack].path==state.path && !playingQueued) {
+        now.track=int(order.position())+1; now.tracks=sourceSize();
+    }
     ui::setNowPlaying(now);
+}
+static void refreshBattery() {
+    const player::BatteryModel &battery=power::battery();
+    ui::BatteryInfo info;
+    info.percent=battery.shownPercent(); info.powered=battery.powered(); info.full=battery.full(); info.low=battery.low();
+    info.minutes=battery.powered() ? battery.minutesToFull() : battery.minutesLeft();
+    ui::setBattery(info);
 }
 static void wakeScreen() {
     lastActivity=millis();
@@ -343,7 +516,6 @@ static void applyScreenPolicy() {
         Set_Backlight(mode==player::ScreenMode::Dim?player::kDimBrightness:player::kBrightness);
     }
 }
-// ---- Library rescan (after songs were added) ------------------------------------
 static void rescanLibrary() {
     const String current=selectedTrack>=0 && selectedTrack<int(tracks.size()) ? tracks[selectedTrack].path : "";
     tracks.clear(); musicScanned=false; scannedEntries=0; scanLimited=false; scanStartedAt=millis();
@@ -352,11 +524,13 @@ static void rescanLibrary() {
         sdTotal=SD_MMC.totalBytes(); sdUsed=SD_MMC.usedBytes();
     }
     if(tracks.empty() && flashReady && LittleFS.exists("/test.mp3")) tracks.push_back({"/test.mp3",false});
-    std::sort(tracks.begin(),tracks.end(),[](const Track &a,const Track &b){return a.path.compareTo(b.path)<0;});
+    sortTracks();
+    queued.clear();
     selectedTrack=0;
     for(size_t i=0;i<tracks.size();++i) if(tracks[i].path==current) selectedTrack=int(i);
-    importResult=String(tracks.size())+" songs in the library.";
-    populateBrowser(); updateStorage();
+    loadPlaylists();
+    setSource(-1,selectedTrack);
+    populateBrowser(true); updateStorage();
     Serial.printf("LIBRARY_RESCANNED songs=%u\n",unsigned(tracks.size()));
 }
 
@@ -404,14 +578,10 @@ static void startUsb() {
         const AudioState playing=snapshot();
         usbResume.magic=0;
         if(playing.running && !playing.paused) {
-            usbResume.sd=playing.sd; usbResume.offset=playing.position; usbResume.elapsed=playing.elapsed;
+            usbResume.positionMs=playing.elapsedMs;
             strlcpy(usbResume.path,playing.path,sizeof(usbResume.path)); usbResume.magic=kUsbResumeMagic;
         }
-        const uint32_t before=snapshot().releases;
-        AudioCommand c={}; c.action=RELEASE;
-        bool released=audioSend(c);
-        for(int i=0; released && i<200 && snapshot().releases==before; ++i) delay(10);
-        if(!released || snapshot().releases==before) { usbResume.magic=0; ui::setAddHint("Player busy; try USB again."); return; }
+        if(!releaseAudio()) { usbResume.magic=0; ui::setAddHint("Player busy; try USB again."); return; }
     }
     transfer=Transfer::Usb; usbCancelArmed=false; transferExitRequested=false; usbEjectedAt=0;
     transferStartedAt=transferUiAt=millis();
@@ -463,7 +633,35 @@ static void serviceTransfer() {
     updateWifiOverlay(s);
 }
 
-// ---- Physical buttons --------------------------------------------------------------
+static void powerOff(const char *title,const char *body) {
+    if(transfer==Transfer::Usb) return;
+    if(transfer==Transfer::Wifi) stopWifi();
+    const uint32_t elapsed=snapshot().elapsedMs;
+    releaseAudio();
+    if(volumeDirty) { volumeDirty=false; prefs.putUChar(kVolumeKey,volumeLevel); }
+    prefs.putUInt("position",elapsed);
+    wakeScreen();
+    ui::openNotice(title,body); lv_refr_now(nullptr);
+    delay(900);
+    LCD_SetSleep(true);
+    if(sdReady) SD_MMC.end();
+    Serial.println("POWER_OFF"); Serial.flush();
+    power::off();
+}
+static void servicePower() {
+    const power::Event event=power::poll();
+    static uint32_t shownAt=0;
+    if(millis()-shownAt>=player::kBatterySampleMs && screenMode!=player::ScreenMode::Off) { shownAt=millis(); refreshBattery(); }
+    if(power::takeLearned()) {
+        prefs.putFloat("use_ma",power::battery().dischargeMa());
+        prefs.putFloat("charge_ma",power::battery().chargeMa());
+    }
+    if(event==power::Event::Click && transfer==Transfer::None) {
+        if(screenMode==player::ScreenMode::Off) wakeScreen();
+        else { lastActivity=millis()-player::kScreenOffAfterMs; applyScreenPolicy(); }
+    } else if(event==power::Event::Hold) powerOff("Goodbye","Hold the power button to turn back on.");
+    else if(event==power::Event::Empty) powerOff("Battery empty","Plug in to charge.");
+}
 static constexpr player::ButtonTiming kButtonTiming{player::kButtonDebounceMs,player::kButtonDoubleGapMs,player::kButtonLongMs};
 // A button with no double/long mapping reacts on release instead of waiting out the double-click window.
 static player::ButtonGesture buttonA(kButtonTiming,
@@ -481,9 +679,9 @@ static void runButtonAction(player::ButtonAction action) {
     if(action==A::WakeScreen) { wakeScreen(); return; }
     const uint32_t keep=lastActivity; // media buttons work with the screen off and don't wake it
     if(action==A::PlayPause) sendAction(TOGGLE);
-    else if(action==A::Next) playTrack(selectedTrack+1);
-    else if(action==A::Previous) playTrack(selectedTrack-1);
-    else if(action==A::Restart) playTrack(selectedTrack);
+    else if(action==A::Next) userStep(1);
+    else if(action==A::Previous) userStep(-1);
+    else if(action==A::Restart) seekTo(0);
     else if(action==A::VolumeUp || action==A::VolumeDown) {
         const int step=action==A::VolumeUp ? player::kVolumeStep : -int(player::kVolumeStep);
         setVolumeLevel(uint8_t(std::max(0,std::min(100,int(volumeLevel)+step)))); ui::setVolume(volumeLevel);
@@ -523,11 +721,18 @@ static void serialCommand(const String &line) {
     if(line=="status" || line=="metrics") {
         const AudioState state=snapshot();
         const upload::Status wifi=upload::status();
-        Serial.printf("STATUS storage=%s path=%s state=%s position=%u/%u elapsed=%u flushes=%u touches=%u heap=%u boot_ms=%u screen=%u i2s_writes=%u frames=%u read_refills=%u audio_slices=%u transfer=%u volume=%u gain_q12=%u http_requests=%u stations=%u error=%s\n",
+        Serial.printf("STATUS storage=%s path=%s state=%s position=%u/%u elapsed_ms=%u duration_ms=%u track=%u/%u flushes=%u touches=%u heap=%u boot_ms=%u screen=%u i2s_writes=%u frames=%u read_refills=%u audio_slices=%u transfer=%u volume=%u gain_q12=%u http_requests=%u stations=%u error=%s\n",
             state.sd?"microSD":"internal",state.path,state.failed?"failed":state.paused?"paused":state.running?"playing":"stopped",
-            state.position,state.bytes,state.elapsed,flushCount,touchCount,ESP.getFreeHeap(),readyMs,unsigned(screenMode),
+            state.position,state.bytes,state.elapsedMs,state.durationMs,unsigned(selectedTrack+1),unsigned(tracks.size()),flushCount,touchCount,ESP.getFreeHeap(),readyMs,unsigned(screenMode),
             state.writes,state.frames,state.readCalls,state.slices,unsigned(transfer),unsigned(state.volume),unsigned(state.gainQ12),
             unsigned(wifi.httpRequests),unsigned(wifi.stations),state.error);
+        return;
+    }
+    if(line=="battery") {
+        const player::BatteryModel &battery=power::battery();
+        Serial.printf("BATTERY mv=%u percent=%d powered=%u full=%u usb_host=%u left_min=%u to_full_min=%u use_ma=%.0f charge_ma=%.0f\n",
+            unsigned(battery.millivolts()),battery.shownPercent(),battery.powered(),battery.full(),power::usbHost(),
+            battery.minutesLeft(),battery.minutesToFull(),battery.dischargeMa(),battery.chargeMa());
         return;
     }
     if(transfer==Transfer::Usb) return; // the card belongs to the computer until restart
@@ -541,8 +746,21 @@ static void serialCommand(const String &line) {
     wakeScreen();
     if(line=="pause") sendAction(PAUSE);
     else if(line=="play") sendAction(RESUME);
-    else if(line=="next") playTrack(selectedTrack+1);
-    else if(line=="prev") playTrack(selectedTrack-1);
+    else if(line=="next") userStep(1);
+    else if(line=="prev") userStep(-1);
+    else if(line=="shuffle") toggleShuffle();
+    else if(line.startsWith("seek ")) seekTo(uint32_t(line.substring(5).toInt())*1000);
+    else if(line.startsWith("volume ")) { setVolumeLevel(uint8_t(line.substring(7).toInt())); ui::setVolume(volumeLevel); }
+    else if(line=="apps") ui::showTab(ui::kApps);
+    else if(line=="playlists" || line=="queue" || line=="songs") {
+        segment=line=="queue" ? ui::kQueue : line=="songs" ? ui::kSongs : ui::kPlaylists;
+        openPlaylist=-1; populateBrowser(true); ui::showTab(ui::kLibrary);
+    }
+    else if(line.startsWith("open ")) openItem(size_t(line.substring(5).toInt()));
+    else if(line.startsWith("menu ")) itemMenu(size_t(line.substring(5).toInt()));
+    else if(line=="menu-close") ui::closeItemMenu();
+    else if(line=="play-next") { ui::closeItemMenu(); menuAction(ui::MenuAction::PlayNext); }
+    else if(line=="power-off") powerOff("Goodbye","Hold the power button to turn back on.");
     else if(line=="files") ui::showTab(ui::kLibrary);
     else if(line=="add") ui::showTab(ui::kAdd);
     else if(line=="storage" || line=="info") ui::showTab(ui::kInfo);
@@ -559,12 +777,14 @@ static void serialCommand(const String &line) {
     }
 }
 void setup() {
-    pinMode(7,OUTPUT); digitalWrite(7,LOW); // Preserve the USB-only test's power behavior.
+    power::latch();
     pinMode(5,OUTPUT); digitalWrite(5,LOW); Serial.begin(115200);
     lastActivity=millis();
     uiTaskHandle=xTaskGetCurrentTaskHandle();
     audioReady=audioBegin(uiTaskHandle);
     loadVolume();
+    shuffleOn=prefs.getBool("shuffle",false);
+    power::begin(prefs.getFloat("use_ma",0),prefs.getFloat("charge_ma",0));
     LCD_Init(); Touch_SetWakeTask(xTaskGetCurrentTaskHandle());
     Backlight_Init(); Set_Backlight(player::kBrightness);
     tracks.reserve(player::kMaxTracks);
@@ -587,7 +807,7 @@ void setup() {
         if(!flashReady) flashReady=LittleFS.begin(false);
         if(flashReady && LittleFS.exists("/test.mp3")) tracks.push_back({"/test.mp3",false});
     }
-    std::sort(tracks.begin(),tracks.end(),[](const Track &a,const Track &b){return a.path.compareTo(b.path)<0;});
+    sortTracks(); loadPlaylists();
     lastPlayed=prefs.getString(kLastPlayedKey,"");
     const auto found=std::find_if(tracks.begin(),tracks.end(),[](const Track &track){return track.path==lastPlayed;});
     if(found!=tracks.end()) selectedTrack=found-tracks.begin();
@@ -595,12 +815,14 @@ void setup() {
     usbResume.magic=0;
     const String resumePath=resume ? String(usbResume.path) : String();
     const auto resumed=std::find_if(tracks.begin(),tracks.end(),[&](const Track &track){return resume && track.path==resumePath;});
+    const uint32_t savedPosition=found!=tracks.end() ? prefs.getUInt("position",0) : 0;
+    if(prefs.isKey("position")) prefs.remove("position");
     booting=false; updateStorage();
-    if(resumed!=tracks.end()) {
-        selectedTrack=resumed-tracks.begin();
-        playPath(resumePath,resumed->sd,usbResume.offset,usbResume.elapsed);
-        populateBrowser();
-    } else { populateBrowser(); playTrack(selectedTrack); sendAction(PAUSE); }
+    if(resumed!=tracks.end()) selectedTrack=resumed-tracks.begin();
+    setSource(-1,selectedTrack);
+    populateBrowser(true);
+    if(resumed!=tracks.end()) startTrack(selectedTrack,usbResume.positionMs,false);
+    else startTrack(selectedTrack,savedPosition,true);
     if(!audioReady) ui::setMessage("Audio task could not start.");
     readyMs=millis(); lastActivity=millis();
     if(Serial) Serial.printf("UI_READY boot_ms=%u songs=%u cpu_mhz=%u\n",readyMs,unsigned(tracks.size()),getCpuFrequencyMhz());
@@ -616,7 +838,9 @@ void loop() {
     }
     serviceTransfer();
     saveVolumeIfIdle();
-    const bool buttonsPending=pollButtons();
+    servicePower();
+    advanceWhenDone();
+    const bool buttonsPending=pollButtons() || power::pending();
     applyScreenPolicy();
     uint32_t waitMs=player::kTouchFallbackMs;
     if(screenMode==player::ScreenMode::Off) {

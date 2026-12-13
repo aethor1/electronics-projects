@@ -49,64 +49,70 @@ int main(int argc, char **argv) {
     display.hor_res = 240; display.ver_res = 320; display.draw_buf = &buffer; display.flush_cb = flush;
     lv_disp_t *disp = lv_disp_drv_register(&display);
     // Same theme call as the firmware's main.cpp.
-    lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x8B5CF6), lv_color_hex(0xC9B8F0), true, &lv_font_montserrat_14));
+    lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x7C2DF2), lv_color_hex(0xC9A6FF), true, &lv_font_montserrat_14));
 
-    ui::create(ui::Actions{}, true, player::kDefaultVolume);
+    ui::Actions actions{};
+    static const char *const songs[][2] = {{"505", "Arctic Monkeys"}, {"Chest Pain (I Love)", "Malcolm Todd"},
+        {"Good Job Malcolm", "Malcolm Todd"}, {"No Scrubs", "TLC"}, {"The Less I Know The Better", "Tame Impala"},
+        {"A very long song title that will not fit on one line", "Some Artist"}};
+    actions.describeItem = [](size_t index, std::string &title, std::string &detail) {
+        title = songs[index % 6][0]; detail = songs[index % 6][1];
+    };
+    ui::create(actions, true, player::kDefaultVolume);
+    ui::BatteryInfo battery;
+    battery.percent = 72; battery.minutes = 1020;
+    ui::setBattery(battery);
     const size_t afterCreate = heapUsed();
 
     ui::NowPlaying now;
-    now.title = "No Scrubs"; now.artist = "TLC"; now.state = "PLAYING"; now.detail = "4.01 MB";
-    now.playing = true; now.elapsed = 83; now.permille = 370; now.track = 3; now.tracks = 12;
+    now.title = "No Scrubs"; now.artist = "TLC"; now.state = "PLAYING";
+    now.playing = true; now.elapsedMs = 83000; now.durationMs = 214000; now.track = 3; now.tracks = 172;
     ui::setNowPlaying(now);
     shot("1-now-playing");
 
-    now.title = "Malcolm Todd - Chest Pain (I Love) [Extended]"; now.artist = "Music"; now.state = "PAUSED";
-    now.playing = false; now.elapsed = 201; now.permille = 815; now.track = 7;
+    now.title = "Chest Pain (I Love) [Extended Version]"; now.artist = "Malcolm Todd"; now.state = "PAUSED";
+    now.playing = false; now.shuffle = true; now.elapsedMs = 201000; now.track = 7;
     ui::setNowPlaying(now);
     ui::setVolume(100);
     shot("2-now-playing-paused");
 
-    // Worst case for the 96 KB LVGL heap: a full 128-entry folder with long names.
-    std::vector<ui::FileItem> many;
-    for (int i = 0; i < 128; ++i)
-        many.push_back({"Some Artist - A fairly long song title number " + std::to_string(i) + ".mp3", false, false});
-    ui::setFiles("ALL SONGS", many, "FIRST 128 SONGS SHOWN");
-    const size_t fullFolder = heapUsed();
-
-    std::vector<ui::FileItem> items = {
-        {"Billie Eilish - Birds of a Feather", false, false}, {"Malcolm Todd - Chest Pain", false, false},
-        {"TLC - No Scrubs", false, true}, {"Tame Impala - The Less I Know the Better", false, false},
-        {"The Strokes - Reptilia", false, false}};
-    ui::setFiles("ALL SONGS", items, "5 SONGS - TAP ONE TO PLAY");
+    ui::LibraryView view;
+    view.count = 172; view.current = 3; view.menus = false; view.footer = "172 SONGS";
+    ui::setLibrary(view, true);
     ui::showTab(ui::kLibrary);
     shot("3-library");
-
+    const size_t fullFolder = heapUsed();
+    ui::showTab(ui::kApps);
+    shot("4-apps");
     ui::showTab(ui::kAdd);
-    shot("4-add-music");
+    shot("5-add-music");
 
     ui::StorageInfo storage;
     storage.sdReady = true; storage.totalBytes = 15634268160ULL; storage.usedBytes = 1083179008ULL;
-    storage.songs = 12; storage.note = "Songs loaded from microSD."; storage.psramMiB = 8;
+    storage.songs = 172; storage.playlists = 0;
     ui::setStorage(storage);
     ui::showTab(ui::kInfo);
-    shot("5-info");
+    shot("6-info");
+    battery.percent = 41; battery.powered = true; battery.minutes = 135;
+    ui::setBattery(battery);
+    shot("7-info-charging");
 
     ui::showTab(ui::kPlayer);
     ui::openWifi(player::kWifiName, player::kWifiPassword, upload::kUrl);
     ui::setWifiStatus("", "4:59");
-    shot("6-wifi-join");
+    shot("8-wifi-join");
     const size_t withQr = heapUsed();
     ui::stationJoined();
     ui::setWifiStatus("37%  Billie Eilish - Birds of a Feather.mp3", "4:59");
-    shot("7-wifi-upload-page");
+    shot("9-wifi-upload-page");
     ui::closeOverlay();
 
     ui::openUsb();
     ui::setUsbStatus("Computer connected. Eject it there when done.");
-    shot("8-usb-drive");
+    shot("a-usb-drive");
     ui::closeOverlay();
 
-    printf("lvgl_heap_used after_create=%zu full_128_folder=%zu wifi_overlay=%zu of %u\n",
+    printf("lvgl_heap_used after_create=%zu library_172=%zu wifi_overlay=%zu of %u\n",
            afterCreate, fullFolder, withQr, unsigned(LV_MEM_SIZE));
     return 0;
 }

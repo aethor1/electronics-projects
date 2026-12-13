@@ -36,7 +36,7 @@ config = root / 'include/lv_conf.h'
 
 
 def compile_c(source):
-    out = objects / (str(source.relative_to(lvgl)).replace('/', '_') + '.o')
+    out = objects / (source.relative_to(lvgl).as_posix().replace('/', '_') + '.o')
     if not out.exists() or out.stat().st_mtime < max(source.stat().st_mtime, config.stat().st_mtime):
         subprocess.run(['gcc', '-c', '-w', *flags, str(source), '-o', str(out)], check=True)
     return out
@@ -45,8 +45,10 @@ def compile_c(source):
 with ThreadPoolExecutor() as pool:
     lib = list(pool.map(compile_c, sorted((lvgl / 'src').rglob('*.c'))))
 binary = build / 'preview'
+listing = build / 'objects.rsp'
+listing.write_text('\n'.join(f'"{path.as_posix()}"' for path in lib), encoding='utf-8')
 subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', *flags, str(here / 'preview.cpp'),
-                str(root / 'src/PlayerUi.cpp'), *map(str, lib), '-o', str(binary)], check=True)
+                str(root / 'src/PlayerUi.cpp'), f'@{listing}', '-o', str(binary)], check=True)
 
 args.out.mkdir(parents=True, exist_ok=True)
 raw = build / 'frames'
