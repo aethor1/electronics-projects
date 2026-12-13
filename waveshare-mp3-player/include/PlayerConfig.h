@@ -64,6 +64,7 @@ constexpr int kButtonAPin = 43;
 constexpr int kButtonBPin = 44;
 constexpr int kButtonBootPin = 0;
 enum class ButtonAction : uint8_t { None, PlayPause, Next, Previous, Restart, WakeScreen, VolumeUp, VolumeDown };
+constexpr ButtonAction kButtonPowerSingle = ButtonAction::PlayPause;
 constexpr ButtonAction kButtonASingle = ButtonAction::VolumeDown;
 constexpr ButtonAction kButtonADouble = ButtonAction::Previous;
 constexpr ButtonAction kButtonALong = ButtonAction::VolumeDown;

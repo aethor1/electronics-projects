@@ -73,14 +73,14 @@ Speaker wire B -> jack sleeve (isolated from board GND)
    - Scroll the song list (touch dropouts under 60 ms should not break scrolling).
    - Test `/Player/settings.txt` (theme colours, queue, Delete song, games in Apps) and card firmware updates (`/Player/update.bin` + `update.txt`).
    - On battery only (after checking polarity): hold `BAT_PWR` to turn on, let go, and the player should stay on.
-   - Power button (`BAT_PWR`): one click = sleep (fully off by itself after 8 hours, or at once if the battery is low); hold 1 s = menu with Sleep, Power off, Restart; click while asleep = wake; hold to turn on from fully off. Paused and untouched for 10 minutes = sleeps by itself (not while a computer is connected). Compare the battery % with a multimeter.
+   - Power button (`BAT_PWR`): one click = play/pause; hold 1 s = menu with Sleep, Power off, Restart (sleep turns fully off after 8 hours, or at once if the battery is low); click while asleep = wake; hold to turn on from fully off. Paused and untouched for 10 minutes = sleeps by itself (not while a computer is connected). Compare the battery % with a multimeter.
 6. **Swap R7 before charging:** the cell's spec sheet (LP103665, 3000 mAh, 4.2 V full, 3.0 V empty) allows charging at 1C = 3 A, so the stock 2 A is fine for the cell. The weak points are the 1.25 mm plug ([JST GH is rated 1.0 A](https://www.mouser.com/datasheet/2/564/eGH-3476810.pdf); this plug's exact make is unknown), the seller's note of about 1.5 A operating current, and the board's 1.9 A coil. Change R7 from 82 kΩ to 150 kΩ (about 1.2 A) **before connecting the pack and USB-C together**. Check plug polarity with a meter first (red on J1 pin 1).
 7. **Earbuds (mono, bridged speaker output).**
    - Firmware: flash the `earbuds` build first (starts at 65% volume the first time, then remembers her level). The speaker build is about 13x (22 dB) louder at full volume and is not safe in ears.
    - Wiring: speaker cable wire A → jack tip + ring, wire B → sleeve. The sleeve must not touch board ground.
    - Test: AC volts at the jack first, then earbuds held away from the ears with the knob at its lowest.
 8. **Buttons (not yet tested on the real player):**
-   - On-board `BAT_PWR` (GPIO6) is the power button: click = sleep / wake, hold 1 s = power menu, hold to turn on from fully off.
+   - On-board `BAT_PWR` (GPIO6) is the power button: click = play/pause (or wake from sleep), hold 1 s = power menu, hold to turn on from fully off.
    - Outside button 1, GPIO44 (RXD, J8 pin 10) to GND: click = volume up, double click = next song, hold = keeps going up.
    - Outside button 2, GPIO43 (TXD, J8 pin 9) to GND: click = volume down, double click = previous song, hold = keeps going down. There is already 499 Ω on the board for GPIO43, so no extra resistor is needed.
    - On-board `BOOT` (GPIO0): click = volume up, double click = next song, hold = keeps going down. Inside the case, so not reachable.

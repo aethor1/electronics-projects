@@ -857,6 +857,7 @@ static void goToSleep() {
 }
 static void idleSleep() { shutDown(nullptr,nullptr,ui::PowerAction::Sleep); }
 static void restart() { shutDown("Restarting","",ui::PowerAction::Restart); }
+static void runButtonAction(player::ButtonAction action);
 static void servicePower() {
     const power::Event event=power::poll();
     static uint32_t shownAt=0;
@@ -865,7 +866,7 @@ static void servicePower() {
         prefs.putFloat("use_ma",power::battery().dischargeMa());
         prefs.putFloat("charge_ma",power::battery().chargeMa());
     }
-    if(event==power::Event::Click && transfer==Transfer::None) goToSleep();
+    if(event==power::Event::Click) runButtonAction(player::kButtonPowerSingle);
     else if(event==power::Event::Hold && transfer==Transfer::None) { wakeScreen(); ui::openPowerMenu(); }
     else if(event==power::Event::Empty) shutDown("Battery empty","Plug in to charge.",ui::PowerAction::Off);
     if(powerRequest<0) return;
