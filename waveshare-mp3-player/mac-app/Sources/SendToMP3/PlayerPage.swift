@@ -6,7 +6,7 @@ import SwiftUI
 struct PlayerPage: View {
     @ObservedObject var model: PlayerModel
     let data: CardSnapshot
-    @State private var draft: Settings
+    @State private var draft: PlayerCore.Settings
     @State private var choice: String
     @State private var custom: Color
 
