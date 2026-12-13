@@ -348,4 +348,8 @@ void close() {
 
 }
 
-extern const games::App kSnakeApp = {"snake", "Snake", "1 player", open, close};
+namespace games {
+
+extern const App kSnakeApp = {"snake", "Snake", "1 player", open, close};
+
+}

@@ -415,4 +415,8 @@ void close() {
 
 }
 
-extern const games::App kFlapApp = {"flappy", "Flappy Note", "1 player", open, close};
+namespace games {
+
+extern const App kFlapApp = {"flappy", "Flappy Note", "1 player", open, close};
+
+}

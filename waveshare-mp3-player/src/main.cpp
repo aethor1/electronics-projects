@@ -711,7 +711,7 @@ static void takeCardBack() {
 static void closeUsb() {
     takeCardBack();
     if(cardSignature()!=usbSignature) usbdrive::restartPlayer();
-    usbResume.magic=0;
+    usbResume.magic=0; prefs.remove("position");
     ui::closeOverlay(); transfer=Transfer::None; lastActivity=millis();
     if(!tracks.empty()) startTrack(selectedTrack,usbResume.positionMs,!resumeAfterUsb);
 }
@@ -741,6 +741,7 @@ static void startUsb() {
         if(!releaseAudio()) { usbResume.magic=0; ui::setAddHint("Player busy; try USB again."); return; }
     }
     update::confirm(prefs);
+    prefs.putUInt("position",usbResume.positionMs);
     resumeAfterUsb=usbResume.magic==kUsbResumeMagic;
     usbSignature=cardSignature();
     Serial.setTxTimeoutMs(0);

@@ -105,6 +105,9 @@ bool begin(const char **error) {
         *err = "USB could not start.";
         return false;
     }
+    tud_disconnect();
+    delay(400);
+    tud_connect();
     started = exported = true;
     return true;
 }

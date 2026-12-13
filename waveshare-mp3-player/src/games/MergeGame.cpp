@@ -353,4 +353,8 @@ void close() {
 
 }
 
-extern const games::App kMergeApp = {"merge", "Merge 2048", "1 player", open, close};
+namespace games {
+
+extern const App kMergeApp = {"merge", "Merge 2048", "1 player", open, close};
+
+}

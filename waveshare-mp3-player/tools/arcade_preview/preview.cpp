@@ -6,9 +6,12 @@
 #include "Theme.h"
 #include "games/GameApi.h"
 
-extern const games::App kFlapApp;
-extern const games::App kSnakeApp;
-extern const games::App kMergeApp;
+namespace games { extern const App kFlapApp; }
+using games::kFlapApp;
+namespace games { extern const App kSnakeApp; }
+using games::kSnakeApp;
+namespace games { extern const App kMergeApp; }
+using games::kMergeApp;
 
 namespace ui {
 Theme theme;
