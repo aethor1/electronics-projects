@@ -35,6 +35,11 @@ public struct CardSong: Identifiable, Hashable, Sendable {
     public var title: String { String(filename.dropLast(4)) }
     public var path: String { "/Music/\(artist)/\(filename)" }
     public var id: String { path }
+
+    public init(artist: String, filename: String) {
+        self.artist = artist.precomposedStringWithCanonicalMapping
+        self.filename = filename.precomposedStringWithCanonicalMapping
+    }
 }
 
 public struct Playlist: Identifiable, Equatable, Sendable {
@@ -260,7 +265,7 @@ public struct PlayerCard: Equatable, Sendable {
     }
 
     private func writePlaylist(_ paths: [String], to url: URL) throws {
-        let text = paths.isEmpty ? "" : paths.joined(separator: "\n") + "\n"
+        let text = paths.isEmpty ? "" : paths.map(\.precomposedStringWithCanonicalMapping).joined(separator: "\n") + "\n"
         guard Playlist.paths(in: text) == paths else {
             throw PlayerError.invalid("This playlist contains a song with an invalid file path.")
         }
