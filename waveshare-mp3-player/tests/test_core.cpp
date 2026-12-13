@@ -346,6 +346,7 @@ static void testBattery() {
     { BatteryModel b; run(b,3290,false,10000); check(!b.empty(),"a short dip does not shut down");
       run(b,3600,false,30000); check(!b.empty(),"recovery clears the timer");
       run(b,3250,false,40000); check(b.empty() && b.low(),"a sustained low voltage shuts down"); }
+    { BatteryModel b; run(b,2850,false,40000); check(b.empty(),"a badly drained pack still shuts down"); }
     { BatteryModel b; run(b,200,false,120000); check(!b.empty(),"no pack connected never shuts down"); }
     { BatteryModel b; run(b,3250,true,60000); check(!b.empty(),"never shuts down on USB power"); }
     { BatteryModel b; run(b,3800,true,20000); run(b,4190,true,4*3600000); check(b.full() && b.shownPercent()==100 && b.minutesToFull()==0,"reaches full while charging"); }

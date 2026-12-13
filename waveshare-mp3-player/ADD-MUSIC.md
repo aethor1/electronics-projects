@@ -148,6 +148,17 @@ compile-time checked), starting at 65/4096. ESP8266Audio's `SetGain` is a no-op,
 bypass the cap. **Start with the knob at its lowest; the cap value needs a real
 listening/dummy-load check.** Never put earbuds on the speaker build.
 
+Calculated full-scale loudness in the RP-HJE120 (16 ohm, 96 dB/mW), knob all the way up. R55 keeps the
+knob from going past about +6 to +10 dB of amp gain, depending on the pot's 20% tolerance:
+
+| Build and slider | Jack voltage | Loudness |
+| --- | --- | --- |
+| Earbuds, 74 (default) | 0.07-0.11 V | 90-94 dB |
+| Earbuds, 100 (cap) | 0.16-0.26 V | 98-102 dB |
+| Speaker build by mistake | 2.1-3.3 V | 120-124 dB, dangerous |
+
+Not measured yet. Check the AC volts at the jack with dummy loads before anyone listens.
+
 ## Serial commands added
 
 `wifi-on`, `wifi-off`, `usb-drive`, `rescan`, `add`, `info` (`storage` still works);

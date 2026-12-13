@@ -14,7 +14,7 @@ struct BatteryConfig {
     uint16_t chargeRiseMv = 90;
     uint16_t constantVoltageMv = 4175;
     uint16_t cutoffMv = 3300;
-    uint16_t absentMv = 2900;
+    uint16_t absentMv = 1000;
     uint32_t cutoffMs = 15000;
     uint32_t settleMs = 10000;
     uint16_t stepMv = 60;
