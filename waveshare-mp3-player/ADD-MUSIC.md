@@ -12,7 +12,8 @@
 | Playing | Next song starts by itself. Shuffle is saved. A song that fails to open is skipped, 3 in a row at most |
 | Library | Up to 512 songs (was 128), title + artist rows. The artist is the folder name, or the part before " - " |
 | Playlists | `.m3u8` files in `/Playlists` on the card show up in the Songs tab |
-| Settings & Apps | `/Player/settings.txt` (from the Mac app) controls theme colours, the queue, a Delete song option (both off unless switched on there), and which games show in Apps. See [APP-CONTRACT.md](APP-CONTRACT.md) |
+| Settings & Apps | `/Player/settings.txt` (from the Mac app) controls theme colours, the queue, a Delete song option (both off unless switched on there), and which games and school apps show in Apps. See [APP-CONTRACT.md](APP-CONTRACT.md) |
+| School apps | Flashcards (decks from the Mac app), Geometry (solves and draws, exact answers like 5√3), Units, Moles and Atoms (ported from the TI-84 Evo apps). Screens: [docs/school](docs/school) |
 | USB drive | Cancel closes the screen without a restart. "Added music" restarts to load new music, or says "No music was added". Ejecting on the computer still restarts by itself |
 | Earbuds volume | Earbuds build starts at 65% volume the first time, then remembers her level |
 | Card updates | `/Player/update.bin` + `/Player/update.txt`, SHA-256 checked, written to a spare slot; goes back to the old version if the new one does not start |
@@ -27,7 +28,7 @@ dragging the seek bar by finger, and everything on battery power.
 
 The battery % cannot tell "no pack plugged in" apart from "charging": with USB only, ignore the number.
 
-Serial commands added: `battery`, `seek <seconds>`, `shuffle`, `volume <0-100>`, `songs`, `playlists`, `queue`, `open <row>`, `menu <row>`, `menu-close`, `play-next`, `delete`, `games`, `school`, `app <index>`, `app-close`, `sleep`, `power-off`, `restart`, `power-menu`.
+Serial commands added: `battery`, `seek <seconds>`, `shuffle`, `volume <0-100>`, `songs`, `playlists`, `queue`, `open <row>`, `menu <row>`, `menu-close`, `play-next`, `delete`, `games`, `school`, `app <index>`, `app-close`, `app-back`, `tap <x> <y>`, `sleep`, `power-off`, `restart`, `power-menu`.
 
 **Status:** `241abed` was flashed by the owner on 2026-11-20: boots, plays from SD, `wifi-on`
 starts the AP (63 KB free heap). The changes below (2026-11-20 update) are compile + host-test

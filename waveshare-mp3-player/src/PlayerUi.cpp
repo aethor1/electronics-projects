@@ -26,7 +26,7 @@ lv_obj_t *volumeSlider, *volumeValue;
 lv_obj_t *segments[3], *segmentTexts[3], *backButton, *nestedTitle, *list, *listSpacer, *listEmpty, *listFooter;
 lv_obj_t *batteryPercent, *batteryState, *batteryBar, *batteryTime;
 lv_obj_t *freeLabel, *storageBar, *usedLabel, *songsLabel, *addHint;
-lv_obj_t *sheet, *appGrids[2], *appTabs[2], *appTabTexts[2], *appPage;
+lv_obj_t *sheet, *appGrids[2], *appTabs[2], *appTabTexts[2], *appPage, *appTitle;
 lv_obj_t *overlay, *qr, *qrLine1, *qrLine2, *overlayCorner, *overlayTitle, *qrToggle, *usbStatus;
 struct Row { lv_obj_t *box, *title, *detail, *menu; int index; };
 Row rows[kRowPool];
@@ -600,7 +600,7 @@ lv_obj_t *openAppPage(const char *name) {
     lv_obj_t *back = button(appPage, 0, 0, 44, kHeaderH - 1, kBody, kPanelHi, 0, [](lv_event_t *) { if (act.closeApp) act.closeApp(); });
     lv_obj_set_ext_click_area(back, 6);
     centeredText(back, LV_SYMBOL_LEFT, &lv_font_montserrat_16, kHi);
-    oneLine(appPage, name, &lv_font_montserrat_16, kHi, 50, 4, 150);
+    appTitle = oneLine(appPage, name, &lv_font_montserrat_16, kHi, 50, 4, 184);
     box(appPage, 0, kHeaderH - 1, kW, 1, kLine, 0);
     return box(appPage, 0, kHeaderH, kW, kH - kHeaderH, kBody, 0);
 }
@@ -608,6 +608,7 @@ void closeAppPage() {
     if (appPage) lv_obj_del_async(appPage);
     appPage = nullptr;
 }
+void setAppTitle(const char *name) { if (appPage) setText(appTitle, name); }
 bool appOpen() { return appPage != nullptr; }
 
 void openItemMenu(const char *title, const char *detail, bool inQueue, bool queue, bool remove) {

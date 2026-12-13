@@ -14,6 +14,8 @@ The player's card is the volume that has `/.addys-mp3-player` in its root.
 | `/Player/update.bin`, `/Player/update.txt` | app | New firmware |
 | `/Music/<Artist>/<Title>.mp3` | app | Songs. The folder is shown as the artist |
 | `/Playlists/<Name>.m3u8` | app and player | Playlists |
+| `/Player/cards/<Deck>.txt` | app | Flashcard decks |
+| `/Player/cards/progress/<Deck>.txt` | player | Which cards are known |
 
 ## info.txt
 
@@ -26,7 +28,7 @@ update=ok
 ```
 
 - `version`: firmware version, `major.minor.patch`.
-- `apps`: every game built into this firmware, as `id:Name`. The app must show what is listed here, not its own list.
+- `apps`: every game and school app built into this firmware, as `id:Name`. The app must show what is listed here, not its own list.
 - `update`: result of the last firmware update: `none`, `ok`, or `failed:<reason>`.
 
 The file is missing on firmware older than 1.0.0. Treat that as "update needed".
@@ -41,7 +43,7 @@ color.accent=7C2DF2
 ```
 
 - `queue`, `delete`: `1` shows that feature on the player, `0` hides it. Both default to `0`.
-- `apps`: installed games, in the order they appear. Missing key = all games. Empty = none. "Installing" only shows or hides a game: all of them are inside the firmware.
+- `apps`: installed games and school apps, in the order they appear. Missing key = all of them. Empty = none. "Installing" only shows or hides an app: all of them are inside the firmware.
 - `color.<name>`: six hex digits. Names: `body panel panelHi line ink muted hi card cardMid cardDim cardInk accent accentDown danger`. Missing = the default purple in `include/Theme.h`. Write all of them for a theme, or none for the default.
 
 ## Playlists
@@ -50,6 +52,14 @@ color.accent=7C2DF2
 - One absolute card path per line, in playing order: `/Music/Laufey/Valentine.mp3`. Lines starting with `#` are ignored.
 - When the app deletes or renames a song it must also fix the playlists.
 - The player may remove lines for songs deleted on the player.
+
+## Flashcards
+
+- One deck per file. The file name is the deck name. At most 60 decks, 500 cards and 64 KB per deck.
+- One card per line: front, a tab, back. Inside a card, `\n` is a line break and `\\` is a backslash. Lines without a tab are skipped.
+- Progress is one 8-digit hex FNV-1a hash per known card, made from the card's own text, so editing one card only resets that card.
+- When the app renames or deletes a deck it does the same to the progress file.
+- The player comes with no decks. The app offers a starter geometry deck.
 
 ## Firmware update
 

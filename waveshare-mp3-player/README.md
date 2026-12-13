@@ -12,6 +12,13 @@ What has and has not been tested on the real player: [PROJECT-STATUS.md](PROJECT
 
 ![New UI, rendered from the firmware's UI code on a PC](docs/ui/overview.png)
 
+**School apps:** Flashcards, Geometry, Units, Moles and Atoms.
+
+![Geometry on the player](docs/school/geometry/overview.png)
+
+`python tools/school_preview/run.py geometry` (or `cards`, `calc`) runs them on a PC with simulated taps.
+Math checks: `python tests/run_geometry_tests.py`, `run_cards_tests.py`, `run_calc_tests.py`.
+
 UI screenshots: `python tools/ui_preview/run.py` builds `src/PlayerUi.cpp` + LVGL on a PC with a
 dummy display and writes `docs/ui/*.png` (2x pixel-doubled).
 
@@ -57,7 +64,7 @@ before inserting it. Existing songs do not need the exact test-song filename.
 The scanner searches through four subdirectory levels and stops at 512 songs.
 Songs can also be added over USB or Wi-Fi, see [ADD-MUSIC.md](ADD-MUSIC.md).
 `/Player/settings.txt` (written by the Mac app) sets theme colours, turns the queue and
-Delete song option on or off (both off by default), and picks which games show in Apps.
+Delete song option on or off (both off by default), and picks which games and school apps show in Apps.
 Firmware updates from the card use `/Player/update.bin` and `/Player/update.txt`: SHA-256
 checked, written to a spare slot, and rolled back to the old version if the new one does not
 start. See [APP-CONTRACT.md](APP-CONTRACT.md).

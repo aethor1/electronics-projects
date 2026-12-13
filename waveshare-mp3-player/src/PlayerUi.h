@@ -82,6 +82,7 @@ void showAppGroup(bool school);
 lv_obj_t *openAppPage(const char *name);
 void closeAppPage();
 bool appOpen();
+void setAppTitle(const char *name);
 
 void openItemMenu(const char *title, const char *detail, bool inQueue, bool queue, bool remove);
 void openPowerMenu();

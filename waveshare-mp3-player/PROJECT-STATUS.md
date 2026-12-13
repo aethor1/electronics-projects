@@ -17,6 +17,7 @@ Last updated 2026-12-13: battery firmware, seek, shuffle, scroll fix, power slee
 | Battery latch, power button, battery % and time left, seek, shuffle, auto-next, 512-song library, Apps tab, deeper purple (2026-12-13) | Host tests pass. See [ADD-MUSIC.md](ADD-MUSIC.md#2026-12-13-update-what-changed) for what was checked on the board |
 | Scroll fix (<60 ms touch dropout hold), power sleep/menu, BOOT + external button mappings, USB Cancel/"Added music", earbuds 65% volume (remembered), earbuds listening (2026-12-13) | **NOT yet tested on the real player** |
 | `/Player/settings.txt`, playlists, song delete, card updates (good, damaged and crashing), USB drive on and off 6 times in a row, all 8 games open and close with music playing (2026-12-13) | Works on the player, USB power |
+| School apps: Flashcards, Geometry, Units, Moles, Atoms. A 3-card round saved its progress to the card; 65 opens with music playing (2026-12-13) | Works on the player with simulated taps, USB power. Making decks in the Mac app is tested on GitHub only |
 | Mac app: compiles, unit tests pass, pages render on GitHub's Macs (2026-12-13) | **Never run with the player** |
 | Mono earbuds build, cap halved for the bridged output (2026-12-13) | Builds and host tests pass. **Never listened to** |
 | Earbud research: the stock speaker output can drive the earbuds in **mono** with no booster or capacitors | Checked against the APA2068 datasheet and the board schematic |

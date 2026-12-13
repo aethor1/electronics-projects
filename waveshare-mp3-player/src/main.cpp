@@ -581,7 +581,7 @@ static void createUI() {
     actions.overlayDone=[]{ transferExitRequested=true; };
     actions.musicAdded=[]{ musicAddedRequested=true; };
     actions.openApp=openApp;
-    actions.closeApp=closeApp;
+    actions.closeApp=[]{ if(!openGame || !openGame->back || !openGame->back()) closeApp(); };
     actions.power=[](ui::PowerAction action){ powerRequest=int(action); };
     ui::create(actions,usbdrive::supported(),volumeLevel);
     populateBrowser();
@@ -988,6 +988,16 @@ static void serialCommand(const String &line) {
     else if(line=="power-menu") ui::openPowerMenu();
     else if(line.startsWith("app ")) openApp(size_t(line.substring(4).toInt()));
     else if(line=="app-close") closeApp();
+    else if(line.startsWith("tap ")) {
+        player::TouchSample sample{};
+        int x=0,y=0;
+        if(sscanf(line.c_str(),"tap %d %d",&x,&y)==2) {
+            sample.points[0]={int16_t(x),int16_t(y)};
+            sample.at=millis(); sample.count=1; xQueueSend(touchQueue,&sample,0);
+            sample.count=0; xQueueSend(touchQueue,&sample,0);
+        }
+    }
+    else if(line=="app-back") { if(openGame && openGame->back) Serial.printf("APP_BACK %d\n",int(openGame->back())); }
     else if(line=="delete") { ui::closeItemMenu(); menuAction(ui::MenuAction::Delete); }
     else if(line=="files") ui::showTab(ui::kLibrary);
     else if(line=="add") ui::showTab(ui::kAdd);
@@ -1024,6 +1034,37 @@ void setup() {
         return count;
     };
     games::host.random=[]()->uint32_t{ return esp_random(); };
+    games::host.setTitle=ui::setAppTitle;
+    games::host.listFiles=[](const char *folder){
+        std::vector<std::string> names;
+        File dir=sdReady ? SD_MMC.open(folder) : File();
+        if(dir && dir.isDirectory())
+            for(File file=dir.openNextFile();file && names.size()<player::kMaxAppFiles;file=dir.openNextFile())
+                if(!file.isDirectory()) names.push_back(file.name());
+        return names;
+    };
+    games::host.readFile=[](const char *path,std::string &out,size_t most){
+        if(!sdReady || !SD_MMC.exists(path)) return false;
+        File file=SD_MMC.open(path);
+        if(!file || file.isDirectory() || file.size()>most) return false;
+        out.resize(file.size());
+        return file.read(reinterpret_cast<uint8_t*>(&out[0]),out.size())==out.size();
+    };
+    games::host.writeFile=[](const char *path,const std::string &text){
+        if(!sdReady) return false;
+        const std::string target(path), draft=target+".part";
+        for(size_t at=target.find('/',1);at!=std::string::npos;at=target.find('/',at+1)) {
+            const std::string folder=target.substr(0,at);
+            if(!SD_MMC.exists(folder.c_str())) SD_MMC.mkdir(folder.c_str());
+        }
+        File file=SD_MMC.open(draft.c_str(),FILE_WRITE);
+        if(!file) return false;
+        const bool written=file.write(reinterpret_cast<const uint8_t*>(text.data()),text.size())==text.size();
+        file.close();
+        if(!written) { SD_MMC.remove(draft.c_str()); return false; }
+        SD_MMC.remove(path);
+        return SD_MMC.rename(draft.c_str(),path);
+    };
     power::begin(prefs.getFloat("use_ma",0),prefs.getFloat("charge_ma",0));
     touchQueue=xQueueCreate(32,sizeof(player::TouchSample));
     touchTrace=static_cast<TouchTrace*>(heap_caps_calloc(kTraceSize,sizeof(TouchTrace),MALLOC_CAP_SPIRAM));

@@ -24,6 +24,7 @@ constexpr uint32_t kTouchSilentMs = 15;
 constexpr uint32_t kTouchIdleMs = 25;
 constexpr uint32_t kTouchUiMs = 15;
 constexpr int kScrollStartPx = 7;
+constexpr size_t kMaxAppFiles = 120;
 constexpr uint32_t kGameDimAfterMs = 90000;
 constexpr uint32_t kGameScreenOffAfterMs = 120000;
 constexpr uint32_t kUiUpdateMs = 200;
