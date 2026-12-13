@@ -164,7 +164,12 @@ int main(int argc, char **argv) {
     ui::setApps({{"Chess", "2 players"}, {"Dots & Boxes", "2 players"}, {"Four in a Row", "2 players"}, {"Tic-Tac-Toe", "2 players"},
                  {"Ping Pong", "2 players"}, {"Flappy Note", "1 player"}, {"Snake", "1 player"}, {"2048", "1 player"}});
     shot("b-apps-games");
-    tap(60, 60);
+    tap(180, 46);
+    shot("f-apps-school");
+    tap(60, 100);
+    expect(opens == 0, "the School tab hides the games");
+    tap(60, 46);
+    tap(60, 100);
     expect(opens == 1 && ui::appOpen(), "a tile opens its game");
     shot("e-game-page");
     tap(20, 12);

@@ -26,7 +26,7 @@ lv_obj_t *volumeSlider, *volumeValue;
 lv_obj_t *segments[3], *segmentTexts[3], *backButton, *nestedTitle, *list, *listSpacer, *listEmpty, *listFooter;
 lv_obj_t *batteryPercent, *batteryState, *batteryBar, *batteryTime;
 lv_obj_t *freeLabel, *storageBar, *usedLabel, *songsLabel, *addHint;
-lv_obj_t *sheet, *appsGrid, *appPage;
+lv_obj_t *sheet, *appGrids[2], *appTabs[2], *appTabTexts[2], *appPage;
 lv_obj_t *overlay, *qr, *qrLine1, *qrLine2, *overlayCorner, *overlayTitle, *qrToggle, *usbStatus;
 struct Row { lv_obj_t *box, *title, *detail, *menu; int index; };
 Row rows[kRowPool];
@@ -327,12 +327,21 @@ void createLibrary(lv_obj_t *p) {
 }
 
 void createApps(lv_obj_t *p) {
-    appsGrid = lv_obj_create(p);
-    lv_obj_remove_style_all(appsGrid);
-    lv_obj_set_size(appsGrid, kW, kNavY - kHeaderH);
-    lv_obj_set_scroll_dir(appsGrid, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(appsGrid, LV_SCROLLBAR_MODE_OFF);
+    for (int i : {0, 1}) {
+        appTabs[i] = button(p, 8 + i * 114, 7, 110, 26, kPanel, kPanelHi, 13, nullptr);
+        lv_obj_add_event_cb(appTabs[i], [](lv_event_t *e) {
+            showAppGroup(lv_event_get_user_data(e) != nullptr);
+        }, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
+        appTabTexts[i] = centeredText(appTabs[i], i ? "School" : "Games", &lv_font_montserrat_14, kMuted);
+        appGrids[i] = lv_obj_create(p);
+        lv_obj_remove_style_all(appGrids[i]);
+        lv_obj_set_pos(appGrids[i], 0, kListY);
+        lv_obj_set_size(appGrids[i], kW, kNavY - kHeaderH - kListY);
+        lv_obj_set_scroll_dir(appGrids[i], LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(appGrids[i], LV_SCROLLBAR_MODE_OFF);
+    }
     setApps({});
+    showAppGroup(false);
 }
 
 lv_obj_t *addCard(lv_obj_t *p, int y, const char *icon, const char *title, const char *sub, lv_event_cb_t cb) {
@@ -552,15 +561,11 @@ void setBattery(const BatteryInfo &info) {
 void setAddHint(const char *t) { setText(addHint, t); }
 
 void setApps(const std::vector<AppItem> &apps) {
-    lv_obj_clean(appsGrid);
-    if (apps.empty()) {
-        for (int i = 0; i < 4; ++i) box(appsGrid, 92 + (i & 1) * 30, 66 + (i >> 1) * 30, 26, 26, i == 3 ? kPanelHi : kLcd, 7);
-        lv_obj_t *t = text(appsGrid, "No apps yet", &lv_font_montserrat_20, kInk, 10, 136, 220);
-        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
-        return;
-    }
+    int shown[2]{};
+    for (lv_obj_t *grid : appGrids) lv_obj_clean(grid);
     for (size_t i = 0; i < apps.size(); ++i) {
-        lv_obj_t *tile = button(appsGrid, 8 + int(i & 1) * 114, 8 + int(i >> 1) * 76, 110, 68, kPanel, kPanelHi, 14, nullptr);
+        const int place = shown[apps[i].school]++;
+        lv_obj_t *tile = button(appGrids[apps[i].school], 8 + (place & 1) * 114, (place >> 1) * 76, 110, 68, kPanel, kPanelHi, 14, nullptr);
         lv_obj_add_event_cb(tile, [](lv_event_t *e) {
             if (act.openApp) act.openApp(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
         }, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
@@ -569,8 +574,24 @@ void setApps(const std::vector<AppItem> &apps) {
         lv_obj_t *players = oneLine(tile, apps[i].players, &lv_font_montserrat_12, kMuted, 8, 38, 94);
         lv_obj_set_style_text_align(players, LV_TEXT_ALIGN_CENTER, 0);
     }
-    lv_obj_t *end = box(appsGrid, 0, 8 + int((apps.size() + 1) / 2) * 76 - 1, 1, 1, kBody, 0);
-    lv_obj_clear_flag(end, LV_OBJ_FLAG_CLICKABLE);
+    for (int group : {0, 1}) {
+        if (shown[group]) {
+            lv_obj_t *end = box(appGrids[group], 0, (shown[group] + 1) / 2 * 76 - 1, 1, 1, kBody, 0);
+            lv_obj_clear_flag(end, LV_OBJ_FLAG_CLICKABLE);
+            continue;
+        }
+        for (int i = 0; i < 4; ++i) box(appGrids[group], 92 + (i & 1) * 30, 44 + (i >> 1) * 30, 26, 26, i == 3 ? kPanelHi : kLcd, 7);
+        lv_obj_t *t = text(appGrids[group], group ? "No school apps yet" : "No games yet", &lv_font_montserrat_16, kInk, 10, 116, 220);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    }
+}
+void showAppGroup(bool school) {
+    for (int i : {0, 1}) {
+        const bool on = i == int(school);
+        setHidden(appGrids[i], !on);
+        lv_obj_set_style_bg_color(appTabs[i], hex(on ? kAccent : kPanel), 0);
+        lv_obj_set_style_text_color(appTabTexts[i], hex(on ? kInk : kMuted), 0);
+    }
 }
 lv_obj_t *openAppPage(const char *name) {
     if (appPage) return nullptr;

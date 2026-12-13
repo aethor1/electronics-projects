@@ -52,7 +52,7 @@ struct LibraryView {
     const char *empty = "", *footer = "";
 };
 
-struct AppItem { const char *name, *players; };
+struct AppItem { const char *name, *players; bool school = false; };
 
 struct StorageInfo {
     bool sdReady = false;
@@ -78,6 +78,7 @@ void setStorage(const StorageInfo &info);
 void setBattery(const BatteryInfo &info);
 void setAddHint(const char *text);
 void setApps(const std::vector<AppItem> &apps);
+void showAppGroup(bool school);
 lv_obj_t *openAppPage(const char *name);
 void closeAppPage();
 bool appOpen();

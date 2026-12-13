@@ -11,6 +11,7 @@ struct App {
     const char *players;
     void (*open)(lv_obj_t *parent);
     void (*close)();
+    bool school = false;
 };
 
 extern const App kApps[];

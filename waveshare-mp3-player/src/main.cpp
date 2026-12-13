@@ -516,7 +516,7 @@ static void listApps() {
             for(size_t i=0;i<games::kAppCount;++i) if(id==games::kApps[i].id) installedApps.push_back(i);
     } else for(size_t i=0;i<games::kAppCount;++i) installedApps.push_back(i);
     std::vector<ui::AppItem> items;
-    for(size_t i : installedApps) items.push_back({games::kApps[i].name,games::kApps[i].players});
+    for(size_t i : installedApps) items.push_back({games::kApps[i].name,games::kApps[i].players,games::kApps[i].school});
     ui::setApps(items);
 }
 static String readSmallFile(const char *path) {
@@ -973,7 +973,7 @@ static void serialCommand(const String &line) {
     else if(line=="shuffle") toggleShuffle();
     else if(line.startsWith("seek ")) seekTo(uint32_t(line.substring(5).toInt())*1000);
     else if(line.startsWith("volume ")) { setVolumeLevel(uint8_t(line.substring(7).toInt())); ui::setVolume(volumeLevel); }
-    else if(line=="apps") ui::showTab(ui::kApps);
+    else if(line=="games" || line=="school") { ui::showAppGroup(line=="school"); ui::showTab(ui::kApps); }
     else if(line=="playlists" || line=="queue" || line=="songs") {
         segment=line=="queue" ? ui::kQueue : line=="songs" ? ui::kSongs : ui::kPlaylists;
         openPlaylist=-1; populateBrowser(true); ui::showTab(ui::kLibrary);
