@@ -24,6 +24,7 @@ lv_obj_t *Screen::open(lv_obj_t *parent, bool scroll) {
         lv_obj_add_flag(page_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_parent(page_, lv_layer_top());
         lv_obj_del_async(page_);
+        if (lv_indev_get_act()) lv_indev_wait_release(lv_indev_get_act());
     }
     page_ = panel(parent, 0, 0, kWidth, kHeight, ui::theme.body);
     if (scroll) {
@@ -152,9 +153,19 @@ void Fields::open(lv_obj_t *parent, int y, int h, const std::vector<std::string>
     lv_obj_t *area = panel(parent, 0, y, kWidth, h, ui::theme.body);
     lv_obj_add_flag(area, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(area, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_OFF);
+    const int rows = (int(labels.size()) + columns - 1) / columns;
+    lv_obj_set_scrollbar_mode(area, rows * (kCell + kGap) - kGap > h ? LV_SCROLLBAR_MODE_ON : LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_width(area, 3, LV_PART_SCROLLBAR);
+    lv_obj_set_style_radius(area, 2, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(area, 2, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(area, hex(ui::theme.hi), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(area, LV_OPA_60, LV_PART_SCROLLBAR);
     const int width = (kWidth - 16 - (columns - 1) * kGap) / columns;
     for (size_t i = 0; i < labels.size(); ++i) {
+        if (labels[i].empty()) {
+            cells_.push_back({nullptr, nullptr});
+            continue;
+        }
         const int column = int(i) % columns, row = int(i) / columns;
         lv_obj_t *cell = panel(area, 8 + column * (width + kGap), row * (kCell + kGap), width, kCell, ui::theme.panel, 8);
         lv_obj_add_flag(cell, LV_OBJ_FLAG_CLICKABLE);
@@ -174,13 +185,13 @@ void Fields::open(lv_obj_t *parent, int y, int h, const std::vector<std::string>
 }
 
 void Fields::set(int index, const std::string &value, Ink ink) {
-    if (index < 0 || index >= count()) return;
+    if (index < 0 || index >= count() || !cells_[index].box) return;
     setText(cells_[index].value, value);
     lv_obj_set_style_text_color(cells_[index].value, color(ink), 0);
 }
 
 void Fields::select(int index) {
-    if (index < 0 || index >= count()) return;
+    if (index < 0 || index >= count() || !cells_[index].box) return;
     lv_obj_set_style_outline_width(cells_[selected_].box, 0, 0);
     selected_ = index;
     lv_obj_set_style_outline_width(cells_[index].box, 2, 0);
