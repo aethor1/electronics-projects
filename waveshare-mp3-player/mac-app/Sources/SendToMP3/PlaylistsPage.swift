@@ -55,9 +55,16 @@ struct PlaylistsPage: View {
         let columns = [GridItem(.adaptive(minimum: 134, maximum: 190), spacing: 18, alignment: .top)]
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(full ? "Playlist limit reached. Delete a playlist to make room." :
-                    (lists.isEmpty ? "Start from an artist or make your own mix." : "\(lists.count) of \(data.info.maxPlaylists) playlists"))
-                    .foregroundStyle(.secondary)
+                Group {
+                    if full {
+                        Text("Playlist limit reached. Delete a playlist to make room.")
+                    } else if lists.isEmpty {
+                        Text(presets.isEmpty ? "Make your first playlist." : "Start from an artist or make your own mix.")
+                    } else {
+                        Text("\(lists.count) of \(data.info.maxPlaylists) playlists")
+                    }
+                }
+                .foregroundStyle(.secondary)
                 Spacer()
                 Button(action: newPlaylist) { Label("New Playlist", systemImage: "plus") }
                     .buttonStyle(.borderedProminent)
@@ -67,6 +74,7 @@ struct PlaylistsPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if !lists.isEmpty {
+                        Text("On your player").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
                             ForEach(lists) { list in
                                 Button {

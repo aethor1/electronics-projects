@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+enum Artwork {
+    static let folder: URL = {
+        if Bundle.main.bundleURL.pathExtension == "app", let url = Bundle.main.resourceURL { return url }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Resources")
+    }()
+}
+
 struct PlaylistArtwork: View {
     let name: String
     var custom: URL? = nil
@@ -11,8 +18,7 @@ struct PlaylistArtwork: View {
             .filter { ["jpg", "png"].contains($0.pathExtension.lowercased()) }
     }()
 
-    private var photo: NSImage? {
-        if let custom, let image = NSImage(contentsOf: custom) { return image }
+    private var artistImage: NSImage? {
         guard let url = Self.photos.first(where: {
             $0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) == .orderedSame
         }) else { return nil }
@@ -22,8 +28,14 @@ struct PlaylistArtwork: View {
     var body: some View {
         Rectangle().fill(.clear).aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let photo {
-                    Image(nsImage: photo).resizable().scaledToFill()
+                if let custom, let cover = NSImage(contentsOf: custom) {
+                    Image(nsImage: cover).resizable().scaledToFill()
+                } else if let artistImage {
+                    GeometryReader { bounds in
+                        Image(nsImage: artistImage).resizable().scaledToFill()
+                            .frame(width: bounds.size.width, height: bounds.size.height,
+                                   alignment: ["olivia rodrigo", "malcolm todd", "bruno mars"].contains(name.lowercased()) ? .top : .center)
+                    }
                 } else if name.caseInsensitiveCompare("marQ") == .orderedSame {
                     AsyncImage(url: URL(string: "https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages211/v4/3e/5e/ab/3e5eabac-b329-6c20-8ede-110e483c5922/file_cropped.png/486x486bb.png")) { image in
                         image.resizable().scaledToFill()

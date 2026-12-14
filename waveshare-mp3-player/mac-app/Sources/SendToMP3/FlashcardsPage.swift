@@ -17,6 +17,7 @@ struct FlashcardsPage: View {
                         Button("Blank Deck…", action: newDeck)
                         Button(StarterDeck.name, action: addStarter)
                     }
+                    .fixedSize()
                     .disabled(!model.canEdit || decks.count >= FlashcardCodec.maxDecks)
                     Spacer()
                     Text("\(decks.count) of \(FlashcardCodec.maxDecks) decks")
@@ -38,7 +39,7 @@ struct FlashcardsPage: View {
                                 HStack {
                                     Text(deck.name).font(.headline).lineLimit(1)
                                     Spacer()
-                                    deckActions(deck)
+                                    deckActions(deck).fixedSize()
                                 }
                                 if let cards = deck.cards {
                                     FlashcardEditor(model: model, deck: deck, saved: cards)
@@ -171,7 +172,10 @@ private struct FlashcardEditor: View {
                 Button("Import…", action: pickFile)
                     .disabled(cards.count >= FlashcardCodec.maxCards)
                 Spacer()
-                Button("Save", action: save).disabled(!dirty)
+                Button("Save", action: save)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!dirty)
             }
 
             HStack {
@@ -226,10 +230,12 @@ private struct FlashcardEditor: View {
     private func cardRow(_ index: Int) -> some View {
         HStack(alignment: .top, spacing: 8) {
             TextField("Front", text: side(\.front, at: index), axis: .vertical)
-                .lineLimit(1...4)
+                .lineLimit(2...5)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Card \(index + 1) front")
             TextField("Back", text: side(\.back, at: index), axis: .vertical)
-                .lineLimit(1...4)
+                .lineLimit(2...5)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Card \(index + 1) back")
             Menu {
                 Button("Move Up") { move(index, by: -1) }.disabled(index == 0)

@@ -1,13 +1,6 @@
 import AppKit
 import SwiftUI
 
-enum Artwork {
-    static let folder: URL = {
-        if Bundle.main.bundleURL.pathExtension == "app", let url = Bundle.main.resourceURL { return url }
-        return URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Resources")
-    }()
-}
-
 struct ConnectionGuide: View {
     var body: some View {
         VStack(spacing: 26) {

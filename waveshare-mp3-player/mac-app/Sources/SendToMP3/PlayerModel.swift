@@ -20,6 +20,7 @@ final class PlayerModel: ObservableObject {
     @Published var selectedPlaylist: String?
     @Published var selectedDeck: String?
     @Published var deckDrafts: [String: [Flashcard]] = [:]
+    private var updateCopied = false
     private let preview: Bool
 
     init(previewCard: PlayerCard? = nil, previewDisconnected: Bool = false) {
@@ -60,6 +61,7 @@ final class PlayerModel: ObservableObject {
 
     private func setCard(_ found: PlayerCard?) {
         if card != found {
+            updateCopied = false
             selectedPlaylist = nil
             selectedDeck = nil
             deckDrafts = [:]
@@ -95,7 +97,7 @@ final class PlayerModel: ObservableObject {
         problem = nil
         do {
             try NSWorkspace.shared.unmountAndEjectDevice(at: card.root)
-            let updating = status?.hasPrefix("Update copied.") == true
+            let updating = updateCopied
             setCard(nil)
             status = updating
                 ? "Keep the player plugged in until the update finishes and it restarts."
@@ -166,6 +168,7 @@ final class PlayerModel: ObservableObject {
                 try await Task.detached(priority: .userInitiated) {
                     try card.stageFirmware(bytes, manifest: manifest)
                 }.value
+                updateCopied = true
                 status = "Update copied. Eject the player to install it, and keep it plugged in until it restarts."
             } catch {
                 if (try? card.check()) == nil { setCard(nil) }

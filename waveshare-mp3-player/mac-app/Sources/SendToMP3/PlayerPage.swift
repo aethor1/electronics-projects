@@ -35,10 +35,17 @@ struct PlayerPage: View {
             ScrollView {
                 HStack(alignment: .top, spacing: 24) {
                     VStack(alignment: .leading, spacing: 16) {
+                        Text("Playback").font(.headline)
                         Toggle("Show the play queue", isOn: $draft.queue)
                         Toggle("Allow deleting songs on the player", isOn: $draft.delete)
                         Divider()
-                        Text("Apps").font(.headline)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Apps").font(.headline)
+                            if !data.info.games.isEmpty {
+                                Text("Check the apps you want. Drag to change their order.")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         if data.info.games.isEmpty {
                             Text(data.info.version == nil ? "Update the player to manage apps." : "This player has no apps.")
                                 .foregroundStyle(.secondary)
@@ -69,6 +76,7 @@ struct PlayerPage: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 14) {
+                        Text("Appearance").font(.headline)
                         Picker("Theme", selection: $choice) {
                             Text("Default Purple").tag("Default Purple")
                             ForEach(Theme.presets.map(\.name), id: \.self) { Text($0).tag($0) }
@@ -85,6 +93,7 @@ struct PlayerPage: View {
             }
             .disabled(model.busy != nil)
             HStack {
+                Text("Save, then eject to apply changes.").foregroundStyle(.secondary)
                 Spacer()
                 Button("Save to Player") {
                     let settings = draft
@@ -94,6 +103,7 @@ struct PlayerPage: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut("s", modifiers: .command)
                 .disabled(!model.canEdit || data.settings.text() == draft.text())
             }
         }

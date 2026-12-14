@@ -75,10 +75,11 @@ private enum PageSnapshots {
         let model = PlayerModel(previewCard: player)
         func capture(_ model: PlayerModel, _ page: Page, _ slug: String) throws {
             let view = NSHostingView(rootView: ContentView(model: model, page: page)
-                .frame(width: size.width, height: size.height))
+                .frame(width: size.width, height: size.height)
+                .background(Color(nsColor: .windowBackgroundColor)))
             view.frame = NSRect(origin: .zero, size: size)
             window.contentView = view
-            window.orderFront(nil)
+            window.makeKeyAndOrderFront(nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             view.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
