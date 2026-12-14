@@ -30,14 +30,14 @@ enum ReleaseService {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(Version.init)
     }
 
-    static func latest() async throws -> MP3Release? {
+    static func latest(session: URLSession = .shared) async throws -> MP3Release? {
         var next: URL? = URL(string: "https://api.github.com/repos/aethor1/electronics-projects/releases?per_page=100")
         var latest: MP3Release?
         while let page = next {
             var request = URLRequest(url: page, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             let http = try requireSuccess(response)
             for release in try JSONDecoder().decode([MP3Release].self, from: data) where !release.draft && !release.prerelease {
                 guard let version = release.version else { continue }

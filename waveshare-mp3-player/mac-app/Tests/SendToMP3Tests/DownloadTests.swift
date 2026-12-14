@@ -14,7 +14,11 @@ final class DownloadTests: XCTestCase {
 
     func testPublishedFirmware() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["MP3_TEST_DOWNLOADS"] == "1")
-        let latest = try await ReleaseService.latest()
+        let config = URLSessionConfiguration.ephemeral
+        if let token = ProcessInfo.processInfo.environment["MP3_TEST_GITHUB_TOKEN"] {
+            config.httpAdditionalHeaders = ["Authorization": "Bearer \(token)"]
+        }
+        let latest = try await ReleaseService.latest(session: URLSession(configuration: config))
         let release = try XCTUnwrap(latest)
         let (image, manifest) = try await ReleaseService.firmware(release)
         try manifest.verify(image)

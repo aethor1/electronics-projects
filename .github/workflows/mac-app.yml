@@ -24,7 +24,12 @@ jobs:
       - name: Test the player library and convert generated audio
         env:
           MP3_TEST_DOWNLOADS: "1"
-        run: python3 ci-annotate.py swift test
+        run: python3 ci-annotate.py swift test --skip DownloadTests.testPublishedFirmware
+      - name: Verify the published firmware through the Mac updater
+        env:
+          MP3_TEST_DOWNLOADS: "1"
+          MP3_TEST_GITHUB_TOKEN: "${{ github.token }}"
+        run: python3 ci-annotate.py swift test --skip-build --filter DownloadTests.testPublishedFirmware
       - name: Build and sign both architectures
         run: python3 ci-annotate.py bash build-app.sh
       - name: Render the app pages
