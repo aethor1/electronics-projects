@@ -42,6 +42,27 @@ final class DownloadTests: XCTestCase {
         return (process.terminationStatus, text)
     }
 
+    private func sendToCard(_ first: URL, _ saved: [URL], at cardRoot: URL) throws -> String {
+        let files = FileManager.default
+        try files.createDirectory(at: cardRoot.appendingPathComponent("Player"), withIntermediateDirectories: true)
+        try Data().write(to: cardRoot.appendingPathComponent(PlayerCard.marker))
+        try Data("version=1.0.0\napps=cards:Flashcards\nmax_songs=512\nmax_playlists=50\nupdate=none\n".utf8)
+            .write(to: cardRoot.appendingPathComponent("Player/info.txt"))
+        let card = try PlayerCard(root: cardRoot)
+        let existing = try XCTUnwrap(card.importSongs([first]).first)
+        let existingFile = cardRoot.appendingPathComponent(String(existing.path.dropFirst()))
+        let original = try Data(contentsOf: existingFile)
+        let added = try card.importSongs(saved)
+        XCTAssertEqual(try Data(contentsOf: existingFile), original)
+        XCTAssertEqual(Set(added.map(\.path) + [existing.path]).count, saved.count + 1)
+        XCTAssertEqual(try card.snapshot().songs.count, saved.count + 1)
+        for song in added {
+            let copy = cardRoot.appendingPathComponent(String(song.path.dropFirst()))
+            XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: saved[added.firstIndex(of: song)!]))
+        }
+        return ([existing] + added).map(\.path).joined(separator: ", ")
+    }
+
     func testConvertGeneratedAudio() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["MP3_TEST_DOWNLOADS"] == "1")
         let files = FileManager.default
@@ -53,7 +74,7 @@ final class DownloadTests: XCTestCase {
         let input = root.appendingPathComponent("input.wav")
         for (name, args) in [
             ("deno", ["--version"]),
-            ("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "input.wav"]),
+            ("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "artist=Tester", "input.wav"]),
             ("yt-dlp", ["--ignore-config", "--enable-file-urls", "--no-playlist", "--playlist-items", "1",
                         "-x", "--audio-format", "mp3", "--audio-quality", "0", "--embed-metadata", "--ffmpeg-location", tools.path,
                         "-o", "output.%(ext)s", "--", input.absoluteString]),
@@ -62,8 +83,15 @@ final class DownloadTests: XCTestCase {
             let (status, text) = try run(tools, name, args, in: root)
             XCTAssertEqual(status, 0, "\(name): \(text)")
         }
-        let output = try Data(contentsOf: root.appendingPathComponent("output.mp3"))
-        XCTAssertGreaterThan(output.count, 1000)
+        let output = root.appendingPathComponent("output.mp3")
+        XCTAssertGreaterThan(try Data(contentsOf: output).count, 1000)
+        let copies = try (2...3).map { number in
+            let copy = root.appendingPathComponent("output \(number).mp3")
+            try files.copyItem(at: output, to: copy)
+            return copy
+        }
+        XCTAssertEqual(try sendToCard(output, copies, at: root.appendingPathComponent("Card")),
+                       "/Music/Tester/input.mp3, /Music/Tester/input (2).mp3, /Music/Tester/input (3).mp3")
     }
 
     func testRealYouTube() async throws {
@@ -178,22 +206,6 @@ final class DownloadTests: XCTestCase {
         XCTAssertEqual(try files.contentsOfDirectory(atPath: downloads.path).count, saved.count)
         report.append("| Cancel during download | \(leftover != 0 ? "PASSED: stopped, no tool processes or temporary files left" : "FAILED") |")
 
-        try files.createDirectory(at: cardRoot.appendingPathComponent("Player"), withIntermediateDirectories: true)
-        try Data().write(to: cardRoot.appendingPathComponent(PlayerCard.marker))
-        try Data("version=1.0.0\napps=cards:Flashcards\nmax_songs=512\nmax_playlists=50\nupdate=none\n".utf8)
-            .write(to: cardRoot.appendingPathComponent("Player/info.txt"))
-        let card = try PlayerCard(root: cardRoot)
-        let existing = try XCTUnwrap(card.importSongs([first]).first)
-        let existingFile = cardRoot.appendingPathComponent(String(existing.path.dropFirst()))
-        let original = try Data(contentsOf: existingFile)
-        let added = try card.importSongs(saved)
-        XCTAssertEqual(try Data(contentsOf: existingFile), original)
-        XCTAssertEqual(Set(added.map(\.path) + [existing.path]).count, saved.count + 1)
-        XCTAssertEqual(try card.snapshot().songs.count, saved.count + 1)
-        for song in added {
-            let copy = cardRoot.appendingPathComponent(String(song.path.dropFirst()))
-            XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: saved[added.firstIndex(of: song)!]))
-        }
-        report.append("| Send to Player (simulated card) | PASSED: \(([existing] + added).map(\.path).joined(separator: ", ")); existing song unchanged |")
+        report.append("| Send to Player (simulated card) | PASSED: \(try sendToCard(first, saved, at: cardRoot)); existing song unchanged |")
     }
 }
