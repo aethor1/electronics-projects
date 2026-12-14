@@ -75,17 +75,15 @@ struct PageHeading: View {
                 .foregroundStyle(scheme == .dark ? Color.white : .midnight)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            ZStack {
-                HStack(spacing: 14) {
-                    Image(systemName: "music.note").foregroundStyle(Color.punch).rotationEffect(.degrees(-18))
-                    Image(systemName: "sparkle").foregroundStyle(Color.mango).offset(y: -10)
-                    RecordArt(color: page == .songs ? .lagoon : .punch)
-                        .frame(width: 88, height: 88)
-                        .offset(y: 20)
-                    Image(systemName: "sparkle").foregroundStyle(Color.lagoon).offset(y: 6)
-                }
-                .font(.system(size: 21, weight: .bold))
+            HStack(spacing: 14) {
+                Image(systemName: "music.note").foregroundStyle(Color.punch).rotationEffect(.degrees(-18))
+                Image(systemName: "sparkle").foregroundStyle(Color.mango).offset(y: -10)
+                RecordArt(color: page == .songs ? .lagoon : .punch)
+                    .frame(width: 88, height: 88)
+                    .offset(y: 20)
+                Image(systemName: "sparkle").foregroundStyle(Color.lagoon).offset(y: 6)
             }
+            .font(.system(size: 21, weight: .bold))
             .frame(height: 64)
             .clipped()
             .accessibilityHidden(true)

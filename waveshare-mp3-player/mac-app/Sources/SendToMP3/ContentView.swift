@@ -27,6 +27,8 @@ enum Page: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @ObservedObject var model: PlayerModel
     @State var page: Page = .playlists
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.controlActiveState) private var activeState
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -65,7 +67,7 @@ struct ContentView: View {
                     .padding(.vertical, 10)
             }
         }
-        .tint(Color.grape)
+        .tint(scheme == .dark ? Color(red: 0.76, green: 0.65, blue: 1) : .grape)
         .onAppear { model.refreshConnection() }
         .onReceive(timer) { _ in model.refreshConnection() }
         .onChange(of: model.card) { card in
@@ -77,15 +79,18 @@ struct ContentView: View {
     }
 
     private func navigationRow(_ item: Page) -> some View {
-        Label {
-            Text(item.rawValue).font(.system(.body, design: .rounded).weight(item == page ? .bold : .medium))
-        } icon: {
+        HStack(spacing: 10) {
             Image(systemName: item.icon)
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
                 .background(item.color, in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            Text(item.rawValue)
+                .font(.system(size: 14, weight: item == page ? .bold : .medium, design: .rounded))
+                .foregroundStyle(activeState == .inactive ? Color(nsColor: .labelColor) : .primary)
         }
+        .padding(.horizontal, 4)
         .padding(.vertical, 5)
         .tag(item)
     }
@@ -99,15 +104,19 @@ struct ContentView: View {
             .padding(.top, 23)
             .padding(.bottom, 9)
             List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
-                Section("Library") {
+                Section {
                     ForEach([Page.playlists, .songs, .flashcards]) { item in
                         navigationRow(item)
                     }
+                } header: {
+                    Text("Library").foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 }
-                Section("Device") {
+                Section {
                     ForEach([Page.player, .updates]) { item in
                         navigationRow(item)
                     }
+                } header: {
+                    Text("Device").foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 }
             }
             .listStyle(.sidebar)
