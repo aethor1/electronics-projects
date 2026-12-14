@@ -66,7 +66,22 @@ jobs:
             waveshare-mp3-player/mac-app/build/MP3-Player.zip
             waveshare-mp3-player/mac-app/build/pages/*.png
           if-no-files-found: error
-      - name: Convert real YouTube videos, reported as blocked if YouTube refuses this runner
+
+  youtube:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: waveshare-mp3-player/mac-app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Convert generated audio and real YouTube videos, reported as blocked if YouTube refuses this runner
         env:
+          MP3_TEST_DOWNLOADS: "1"
           MP3_TEST_YOUTUBE: "1"
-        run: python3 ci-annotate.py swift test --skip-build --filter DownloadTests.testRealYouTube
+        run: python3 ci-annotate.py swift test --filter 'YouTubeConversionTests|DownloadTests.testConvertGeneratedAudio|DownloadTests.testRealYouTube'
