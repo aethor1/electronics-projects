@@ -13,6 +13,9 @@ struct SendToMP3App: App {
             ContentView(model: model)
                 .frame(minWidth: 900, minHeight: 610)
                 .preferredColorScheme(appearance.scheme)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    model.converter.cancel()
+                }
         }
         .defaultSize(width: 1040, height: 680)
         .windowResizability(.contentMinSize)

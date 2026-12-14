@@ -69,6 +69,7 @@ final class YouTubeConversionTests: XCTestCase {
     func testConvertsWithExactArgumentsAndCleansUp() async throws {
         var values: [Double] = []
         let file = try await convert("""
+        echo '[download] Destination: 100% Café.webm'
         echo '[download]  42.5% of 3.00MiB'
         echo '[download] 100% of 3.00MiB'
         echo 'WARNING: harmless' >&2

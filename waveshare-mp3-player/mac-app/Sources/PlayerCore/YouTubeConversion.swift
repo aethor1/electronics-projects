@@ -71,8 +71,8 @@ public struct YouTubeVideo: Equatable, Sendable {
                     let line = String(decoding: pending[..<end], as: UTF8.self)
                     pending.removeSubrange(...end)
                     if line.hasPrefix("[download]") {
-                        if let range = line.range(of: #"\d+(\.\d+)?%"#, options: .regularExpression),
-                           let percent = Double(line[range].dropLast()) {
+                        let words = line.split(separator: " ")
+                        if words.count > 1, words[1].hasSuffix("%"), let percent = Double(words[1].dropLast()) {
                             progress(percent / 100)
                         }
                     } else if !line.isEmpty {
@@ -133,10 +133,10 @@ public struct YouTubeVideo: Equatable, Sendable {
             (["no space left"], "Your Mac is out of storage. Free up some space, then try again."),
             (["urlopen error", "timed out", "connection", "network is unreachable", "failed to resolve", "nodename nor servname"],
              "Couldn’t reach YouTube. Check your internet connection, then try again."),
-            (["unavailable", "not available", "has been removed", "terminated"],
-             "This video isn’t available anymore. Check the link, or try a different video."),
             (["requested format", "no video formats"],
-             "YouTube didn’t offer the audio for this video. Try again later, or try a different video.")
+             "YouTube didn’t offer the audio for this video. Try again later, or try a different video."),
+            (["unavailable", "not available", "has been removed", "terminated"],
+             "This video isn’t available anymore. Check the link, or try a different video.")
         ]
         return reasons.first { $0.0.contains(where: text.contains) }?.1
             ?? "Couldn’t save this video. Try again later, or try a different video.\n\nDetails: \(detail)"
