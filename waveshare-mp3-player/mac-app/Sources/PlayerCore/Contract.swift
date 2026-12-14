@@ -46,11 +46,16 @@ public struct Version: Comparable, CustomStringConvertible, Sendable {
 public struct Game: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
+    public let school: Bool
 }
 
 public struct PlayerInfo: Sendable {
+    private static let fallbackSchoolIDs: Set<String> = ["cards", "geometry", "units", "moles", "atoms"]
+
     public let version: Version?
+    public let apps: [Game]
     public let games: [Game]
+    public let school: [Game]
     public let maxSongs: Int
     public let maxPlaylists: Int
     public let update: String
@@ -58,12 +63,20 @@ public struct PlayerInfo: Sendable {
     public init(_ text: String = "") {
         let values = fields(text)
         version = values["version"].flatMap(Version.init)
+        let schoolIDs = values["school"].map {
+            Set($0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        } ?? Self.fallbackSchoolIDs
         var seen = Set<String>()
-        games = (values["apps"] ?? "").split(separator: ",").compactMap {
-            let pair = $0.split(separator: ":", maxSplits: 1)
-            guard pair.count == 2, seen.insert(String(pair[0])).inserted else { return nil }
-            return Game(id: String(pair[0]), name: String(pair[1]))
+        let parsed: [Game] = (values["apps"] ?? "").split(separator: ",").compactMap {
+            let pair = $0.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty else { return nil }
+            let id = String(pair[0])
+            guard seen.insert(id).inserted else { return nil }
+            return Game(id: id, name: String(pair[1]), school: schoolIDs.contains(id))
         }
+        apps = parsed
+        games = parsed.filter { !$0.school }
+        school = parsed.filter(\.school)
         maxSongs = max(1, values["max_songs"].flatMap(Int.init) ?? 512)
         maxPlaylists = max(1, values["max_playlists"].flatMap(Int.init) ?? 50)
         update = values["update"] ?? "none"
@@ -82,6 +95,56 @@ public struct Settings: Sendable {
         delete = values["delete"] == "1"
         apps = values["apps"].map { $0.split(separator: ",").map(String.init) }
         theme = Theme(fields: values)
+    }
+
+    public func visibleApps(in info: PlayerInfo, school: Bool) -> [Game] {
+        let group = school ? info.school : info.games
+        guard let apps else { return group }
+        let byID = Dictionary(uniqueKeysWithValues: group.map { ($0.id, $0) })
+        var seen = Set<String>()
+        return apps.compactMap { seen.insert($0).inserted ? byID[$0] : nil }
+    }
+
+    public func hiddenApps(in info: PlayerInfo, school: Bool) -> [Game] {
+        let visible = Set(visibleApps(in: info, school: school).map(\.id))
+        return (school ? info.school : info.games).filter { !visible.contains($0.id) }
+    }
+
+    public mutating func setApp(_ id: String, visible: Bool, in info: PlayerInfo) {
+        guard let app = info.apps.first(where: { $0.id == id }) else { return }
+        var ids = visibleApps(in: info, school: app.school).map(\.id)
+        ids.removeAll { $0 == id }
+        if visible { ids.append(id) }
+        replaceGroup(ids, school: app.school, in: info)
+    }
+
+    public mutating func moveApp(_ id: String, by offset: Int, in info: PlayerInfo) {
+        guard let app = info.apps.first(where: { $0.id == id }) else { return }
+        var ids = visibleApps(in: info, school: app.school).map(\.id)
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + offset) else { return }
+        ids.swapAt(index, index + offset)
+        replaceGroup(ids, school: app.school, in: info)
+    }
+
+    @discardableResult
+    public mutating func reorderApp(_ source: String, onto target: String, in info: PlayerInfo) -> Bool {
+        guard let app = info.apps.first(where: { $0.id == source }),
+              let destination = info.apps.first(where: { $0.id == target }),
+              app.school == destination.school else { return false }
+        var ids = visibleApps(in: info, school: app.school).map(\.id)
+        guard let from = ids.firstIndex(of: source), let to = ids.firstIndex(of: target) else { return false }
+        if from != to {
+            ids.remove(at: from)
+            ids.insert(source, at: to)
+            replaceGroup(ids, school: app.school, in: info)
+        }
+        return true
+    }
+
+    private mutating func replaceGroup(_ ids: [String], school: Bool, in info: PlayerInfo) {
+        let games = school ? visibleApps(in: info, school: false).map(\.id) : ids
+        let schoolApps = school ? ids : visibleApps(in: info, school: true).map(\.id)
+        apps = games + schoolApps
     }
 
     public func text() -> String {

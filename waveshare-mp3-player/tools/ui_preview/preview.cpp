@@ -103,8 +103,11 @@ int main(int argc, char **argv) {
     lv_disp_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x7C2DF2), lv_color_hex(0xC9A6FF), true, &lv_font_montserrat_14));
 
     ui::Actions actions{};
-    static int plays = 0;
+    static int prevs = 0, plays = 0, nexts = 0, shuffles = 0;
+    actions.previous = [] { ++prevs; };
     actions.playPause = [] { ++plays; };
+    actions.next = [] { ++nexts; };
+    actions.shuffle = [] { ++shuffles; };
     static const char *const songs[][2] = {{"505", "Arctic Monkeys"}, {"Chest Pain (I Love)", "Malcolm Todd"},
         {"Good Job Malcolm", "Malcolm Todd"}, {"No Scrubs", "TLC"}, {"The Less I Know The Better", "Tame Impala"},
         {"A very long song title that will not fit on one line", "Some Artist"}};
@@ -116,7 +119,8 @@ int main(int argc, char **argv) {
     actions.power = [](ui::PowerAction action) { powered = int(action); };
     actions.overlayDone = [] { ++cancelled; };
     actions.musicAdded = [] { ++added; };
-    actions.openApp = [](size_t) { ++opens; ui::openAppPage("Chess"); };
+    static size_t lastApp;
+    actions.openApp = [](size_t index) { ++opens; lastApp = index; ui::openAppPage(index == 8 ? "Flashcards" : "Chess"); };
     actions.closeApp = [] { ui::closeAppPage(); };
     ui::create(actions, true, player::kDefaultVolume);
     ui::BatteryInfo battery;
@@ -173,15 +177,18 @@ int main(int argc, char **argv) {
     ui::showTab(ui::kApps);
     shot("4-apps");
     ui::setApps({{"Chess", "2 players"}, {"Dots & Boxes", "2 players"}, {"Four in a Row", "2 players"}, {"Tic-Tac-Toe", "2 players"},
-                 {"Ping Pong", "2 players"}, {"Flappy Note", "1 player"}, {"Snake", "1 player"}, {"2048", "1 player"}});
+                 {"Ping Pong", "2 players"}, {"Flappy Note", "1 player"}, {"Snake", "1 player"}, {"2048", "1 player"},
+                 {"Flashcards", "Study decks", true}, {"Geometry", "Solve and draw", true}, {"Units", "Conversions", true},
+                 {"Moles", "Stoichiometry", true}, {"Atoms", "Z, A and charge", true}});
     shot("b-apps-games");
     tap(180, 46);
     shot("f-apps-school");
     tap(60, 100);
-    expect(opens == 0, "the School tab hides the games");
+    expect(opens == 1 && lastApp == 8 && ui::appOpen(), "School opens Flashcards instead of Chess");
+    tap(20, 12);
     tap(60, 46);
     tap(60, 100);
-    expect(opens == 1 && ui::appOpen(), "a tile opens its game");
+    expect(opens == 2 && lastApp == 0 && ui::appOpen(), "Games opens Chess instead of Flashcards");
     shot("e-game-page");
     tap(20, 12);
     expect(!ui::appOpen(), "the back button closes the game");
@@ -221,12 +228,24 @@ int main(int argc, char **argv) {
     shot("h-power-off");
     ui::closeOverlay();
 
-    ui::showTab(ui::kPlayer); opened = 0; plays = 0;
+    ui::showTab(ui::kPlayer); opened = 0; prevs = plays = nexts = shuffles = 0;
+    tap(63, 205);
+    expect(prevs == 1 && !plays && !nexts && !shuffles, "tapping Previous triggers only previous");
+    tap(120, 205);
+    expect(prevs == 1 && plays == 1 && !nexts && !shuffles, "tapping centered Play at x=120 triggers only playPause");
+    tap(177, 205);
+    expect(prevs == 1 && plays == 1 && nexts == 1 && !shuffles, "tapping Next triggers only next");
+    tap(220, 205);
+    expect(prevs == 1 && plays == 1 && nexts == 1 && shuffles == 1, "tapping Shuffle triggers only shuffle");
+    tap(196, 205);
+    tap(205, 205);
+    expect(nexts == 2 && shuffles == 2 && plays == 1, "Next and Shuffle stay separate near their facing edges");
+    plays = 0;
     swipe(200, 60, 180);
     expect(ui::activeTab() == ui::kLibrary && !plays, "swiping left from the player opens the song list");
     swipe(60, 200, 100);
     expect(ui::activeTab() == ui::kPlayer && !opened, "swiping right goes back to the player");
-    swipe(100, 40, 180);
+    swipe(120, 40, 205);
     expect(ui::activeTab() == ui::kLibrary && !plays, "a swipe that starts on Play does not press it");
     ui::showTab(ui::kPlayer);
     swipe(40, 220, 150);

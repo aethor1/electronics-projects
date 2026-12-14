@@ -527,9 +527,12 @@ static String readSmallFile(const char *path) {
 }
 static void writePlayerInfo() {
     if(!SD_MMC.exists(player::kPlayerFolder)) SD_MMC.mkdir(player::kPlayerFolder);
-    String text=String("version=")+player::kFirmwareVersion+"\napps=";
-    for(size_t i=0;i<games::kAppCount;++i) text+=String(i?",":"")+games::kApps[i].id+":"+games::kApps[i].name;
-    text+=String("\nmax_songs=")+player::kMaxTracks+"\nmax_playlists="+player::kMaxPlaylists+"\nupdate="+update::result(prefs)+"\n";
+    String text=String("version=")+player::kFirmwareVersion+"\napps=", school;
+    for(size_t i=0;i<games::kAppCount;++i) {
+        text+=String(i?",":"")+games::kApps[i].id+":"+games::kApps[i].name;
+        if(games::kApps[i].school) school+=String(school.length()?",":"")+games::kApps[i].id;
+    }
+    text+=String("\nschool=")+school+"\nmax_songs="+player::kMaxTracks+"\nmax_playlists="+player::kMaxPlaylists+"\nupdate="+update::result(prefs)+"\n";
     if(readSmallFile(player::kInfoFile)==text) return;
     File file=SD_MMC.open(player::kInfoFile,FILE_WRITE);
     if(file) { file.print(text); file.close(); }

@@ -215,14 +215,17 @@ void createPlayer(lv_obj_t *p, uint8_t volume) {
     remainLabel = text(lcd, "", &lv_font_montserrat_12, kLcdInk, 120, 111, 90, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(remainLabel, LV_TEXT_ALIGN_RIGHT, 0);
 
-    lv_obj_t *prev = button(p, 12, 156, 46, 46, kPanelHi, kLine, 23, [](lv_event_t *) { if (act.previous) act.previous(); });
+    lv_obj_t *prev = button(p, 43, 159, 40, 40, kPanelHi, kLine, 20, [](lv_event_t *) { if (act.previous) act.previous(); });
+    lv_obj_set_ext_click_area(prev, 3);
     centeredText(prev, LV_SYMBOL_PREV, &lv_font_montserrat_20, kInk);
-    lv_obj_t *play = button(p, 68, 147, 64, 64, kAccent, kAccentDown, 32, [](lv_event_t *) { if (act.playPause) act.playPause(); });
+    lv_obj_t *play = button(p, 90, 149, 60, 60, kAccent, kAccentDown, 30, [](lv_event_t *) { if (act.playPause) act.playPause(); });
     playIcon = centeredText(play, LV_SYMBOL_PLAY, &lv_font_montserrat_28, kInk);
-    lv_obj_t *next = button(p, 142, 156, 46, 46, kPanelHi, kLine, 23, [](lv_event_t *) { if (act.next) act.next(); });
+    lv_obj_align(playIcon, LV_ALIGN_CENTER, 2, 0);
+    lv_obj_t *next = button(p, 157, 159, 40, 40, kPanelHi, kLine, 20, [](lv_event_t *) { if (act.next) act.next(); });
+    lv_obj_set_ext_click_area(next, 3);
     centeredText(next, LV_SYMBOL_NEXT, &lv_font_montserrat_20, kInk);
-    shuffleButton = button(p, 196, 161, 36, 36, kBody, kPanelHi, 18, [](lv_event_t *) { if (act.shuffle) act.shuffle(); });
-    lv_obj_set_ext_click_area(shuffleButton, 6);
+    shuffleButton = button(p, 204, 163, 32, 32, kBody, kPanelHi, 16, [](lv_event_t *) { if (act.shuffle) act.shuffle(); });
+    lv_obj_set_ext_click_area(shuffleButton, 3);
     shuffleIcon = centeredText(shuffleButton, LV_SYMBOL_SHUFFLE, &lv_font_montserrat_16, kMuted);
 
     text(p, LV_SYMBOL_VOLUME_MID, &lv_font_montserrat_16, kMuted, 12, 221, 24, LV_LABEL_LONG_CLIP);
@@ -485,6 +488,7 @@ void setNowPlaying(const NowPlaying &now) {
     else buffer[0] = 0;
     setText(lcdTrack, buffer);
     setText(playIcon, now.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+    lv_obj_align(playIcon, LV_ALIGN_CENTER, now.playing ? 0 : 2, now.playing ? 1 : 0);
     lv_obj_set_style_text_color(shuffleIcon, hex(now.shuffle ? kInk : kMuted), 0);
     lv_obj_set_style_bg_color(shuffleButton, hex(now.shuffle ? kAccent : kBody), 0);
     if (seekHeld && lv_tick_elaps(seekReleasedAt) >= kSeekHoldMs) seekHeld = false;

@@ -53,7 +53,7 @@ private enum PageSnapshots {
         try Data().write(to: root.appendingPathComponent(PlayerCard.marker))
         let info = root.appendingPathComponent("Player", isDirectory: true)
         try fm.createDirectory(at: info, withIntermediateDirectories: false)
-        try Data("version=1.0.0\napps=chess:Chess,dots:Dots & Boxes,four:Four in a Row,cards:Flashcards,geometry:Geometry,units:Units,moles:Moles,atoms:Atoms\nschool=cards,geometry,units,moles,atoms\nmax_songs=512\nmax_playlists=50\nupdate=ok\n".utf8)
+        try Data("version=1.0.0\napps=chess:Chess,dots:Dots & Boxes,four:Four in a Row,tictac:Tic-Tac-Toe,pong:Ping Pong,flappy:Flappy Note,snake:Snake,merge:2048,cards:Flashcards,geometry:Geometry,units:Units,moles:Moles,atoms:Atoms\nschool=cards,geometry,units,moles,atoms\nmax_songs=512\nmax_playlists=50\nupdate=ok\n".utf8)
             .write(to: info.appendingPathComponent("info.txt"))
         let player = try PlayerCard(root: root)
         let filenames = [

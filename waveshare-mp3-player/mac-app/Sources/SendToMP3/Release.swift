@@ -18,7 +18,7 @@ struct MP3Release: Decodable, Sendable {
     func asset(_ name: String) throws -> URL {
         guard let url = assets.first(where: { $0.name == name })?.browser_download_url,
               url.scheme == "https", url.host == "github.com",
-              url.path.hasPrefix("/aethor1/electronics-projects/releases/download/") else {
+              url.path == "/aethor1/electronics-projects/releases/download/\(tag_name)/\(name)" else {
             throw PlayerError.invalid("This update is missing \(name). Please tell the owner.")
         }
         return url

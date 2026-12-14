@@ -53,24 +53,41 @@ struct YouTubePage: View {
     @ObservedObject var converter: YouTubeConverter
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
+        VStack(spacing: 18) {
+            HStack(spacing: 20) {
+                Image(systemName: "play.rectangle.fill").foregroundStyle(Color.punch)
+                Image(systemName: "arrow.right").font(.title2).foregroundStyle(.secondary)
+                Image(systemName: "waveform").foregroundStyle(Color.lagoon)
+                Image(systemName: "arrow.right").font(.title2).foregroundStyle(.secondary)
+                RecordArt(color: .mango).frame(width: 60, height: 60)
+            }
+            .font(.system(size: 44, weight: .bold))
+            .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text("Save a song from YouTube")
+                    .font(.system(.title, design: .rounded).weight(.bold))
+                Text("Save one MP3 to Downloads, then choose whether to send it to your player.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 10) {
                 TextField("Paste a YouTube video link", text: $converter.link)
                     .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
                     .accessibilityLabel("YouTube video link")
                     .onSubmit { converter.convert() }
                 Button { converter.convert() } label: { Label("Convert to MP3", systemImage: "waveform") }
                     .buttonStyle(PrimaryAction())
+                    .disabled(converter.link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .disabled(converter.busy || model.busy != nil)
-            Text("Only convert audio you have permission to download. MP3s are saved to your Downloads folder.")
-                .font(.callout).foregroundStyle(.secondary)
-            Text("First use downloads up to 135 MB of conversion tools to this Mac.")
-                .font(.callout).foregroundStyle(.secondary)
             progress
-            Spacer()
+            Text("Only convert audio you have permission to download.\nFirst use downloads up to 135 MB of tools to this Mac.")
+                .font(.callout).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: 580)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private var progress: some View {

@@ -21,7 +21,8 @@ The player's card is the volume that has `/.addys-mp3-player` in its root.
 
 ```
 version=1.0.0
-apps=chess:Chess,dots:Dots & Boxes
+apps=chess:Chess,dots:Dots & Boxes,cards:Flashcards
+school=cards
 max_songs=512
 max_playlists=50
 update=ok
@@ -29,6 +30,7 @@ update=ok
 
 - `version`: firmware version, `major.minor.patch`.
 - `apps`: every game and school app built into this firmware, as `id:Name`. The app must show what is listed here, not its own list.
+- `school`: optional list of IDs from `apps` that appear under School instead of Games. When missing on older firmware, only known 1.0.x school IDs (`cards,geometry,units,moles,atoms`) count as School.
 - `update`: result of the last firmware update: `none`, `ok`, or `failed:<reason>`.
 
 The file is missing on firmware older than 1.0.0. Treat that as "update needed".
