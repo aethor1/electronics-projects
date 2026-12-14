@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 enum Page: String, CaseIterable, Identifiable {
     case playlists = "Playlists"
     case songs = "Songs"
+    case youtube = "YouTube to MP3"
     case flashcards = "Flashcards"
     case player = "Player"
     case updates = "Updates"
@@ -16,6 +17,7 @@ enum Page: String, CaseIterable, Identifiable {
         switch self {
         case .playlists: return "music.note.list"
         case .songs: return "music.note"
+        case .youtube: return "play.rectangle.fill"
         case .flashcards: return "rectangle.on.rectangle"
         case .player: return "ipod"
         case .updates: return "arrow.down.circle"
@@ -105,7 +107,7 @@ struct ContentView: View {
             .padding(.bottom, 9)
             List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
                 Section {
-                    ForEach([Page.playlists, .songs, .flashcards]) { item in
+                    ForEach([Page.playlists, .songs, .youtube, .flashcards]) { item in
                         navigationRow(item)
                     }
                 } header: {
@@ -121,6 +123,10 @@ struct ContentView: View {
             }
             .listStyle(.sidebar)
             .padding(.top, 10)
+            AppearancePicker()
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(12)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
@@ -146,7 +152,7 @@ struct ContentView: View {
             }
             .padding(16)
         }
-        .frame(width: 186)
+        .frame(width: 202)
         .background(.regularMaterial)
     }
 
@@ -154,13 +160,14 @@ struct ContentView: View {
         switch page {
         case .playlists: PlaylistsPage(model: model)
         case .songs: SongsPage(model: model)
+        case .youtube: YouTubePage(model: model, converter: model.converter)
         case .flashcards: FlashcardsPage(model: model)
         case .player:
             if let data = model.data {
                 PlayerPage(model: model, data: data)
                     .id((model.card?.root.path ?? "") + "\n" + data.settings.text())
             }
-        case .updates: UpdatesPage(model: model)
+        case .updates: UpdatesPage(model: model, converter: model.converter)
         }
     }
 
@@ -350,14 +357,15 @@ struct SongsPage: View {
 @MainActor
 struct UpdatesPage: View {
     @ObservedObject var model: PlayerModel
+    @ObservedObject var converter: YouTubeConverter
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 if let version = model.release?.version {
                     Text("Latest release: \(version.description)")
-                } else if model.checkedUpdates {
-                    Text("No updates available")
+                } else if !model.checkedUpdates {
+                    Text("Check GitHub for new versions.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Check for Updates") { model.checkUpdates() }.disabled(model.busy != nil)
@@ -368,10 +376,15 @@ struct UpdatesPage: View {
                         Text("Mac app").font(.headline)
                         Text("Installed version: \(ReleaseService.installedVersion?.description ?? "Unknown")")
                             .foregroundStyle(.secondary)
+                        if model.hasAppUpdate && converter.busy {
+                            Text("Wait for the MP3 to finish before updating.").foregroundStyle(.secondary)
+                        } else if model.hasAppUpdate && !model.deckDrafts.isEmpty {
+                            Text("Save or discard your flashcard edits first.").foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     Button("Update Mac App") { model.updateApp() }
-                        .disabled(!model.hasAppUpdate || model.busy != nil)
+                        .disabled(!model.hasAppUpdate || model.busy != nil || converter.busy || !model.deckDrafts.isEmpty)
                 }.padding(8)
             }
             GroupBox {
@@ -397,7 +410,7 @@ struct UpdatesPage: View {
 
     private var firmwareSummary: String {
         guard model.card != nil else { return "Plug in the player and choose Add > USB drive." }
-        guard let version = model.data?.info.version else { return "Update needed." }
+        guard let version = model.data?.info.version else { return "Installed version unknown" }
         return "Installed version: \(version.description)"
     }
 }

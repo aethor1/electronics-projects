@@ -15,6 +15,7 @@ let package = Package(
             dependencies: ["PlayerCore"],
             exclude: ["Resources", "Downloader.swift", "Tools.swift", "Library.swift", "PlayerConfig.swift", "PlayerLink.swift"]
         ),
-        .testTarget(name: "PlayerCoreTests", dependencies: ["PlayerCore"])
+        .testTarget(name: "PlayerCoreTests", dependencies: ["PlayerCore"]),
+        .testTarget(name: "SendToMP3Tests", dependencies: ["SendToMP3"])
     ]
 )

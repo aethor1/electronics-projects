@@ -6,14 +6,21 @@ import SwiftUI
 @MainActor
 struct SendToMP3App: App {
     @StateObject private var model = PlayerModel()
+    @AppStorage("macAppearance") private var appearance = MacAppearance.system
 
     var body: some Scene {
         WindowGroup("MP3 Player") {
             ContentView(model: model)
                 .frame(minWidth: 900, minHeight: 610)
+                .preferredColorScheme(appearance.scheme)
         }
         .defaultSize(width: 1040, height: 680)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .toolbar) {
+                AppearancePicker()
+            }
+        }
     }
 }
 
@@ -46,7 +53,7 @@ private enum PageSnapshots {
         try Data().write(to: root.appendingPathComponent(PlayerCard.marker))
         let info = root.appendingPathComponent("Player", isDirectory: true)
         try fm.createDirectory(at: info, withIntermediateDirectories: false)
-        try Data("version=1.0.0\napps=chess:Chess,dots:Dots & Boxes\nmax_songs=512\nmax_playlists=50\nupdate=ok\n".utf8)
+        try Data("version=1.0.0\napps=chess:Chess,dots:Dots & Boxes,four:Four in a Row,cards:Flashcards,geometry:Geometry,units:Units,moles:Moles,atoms:Atoms\nschool=cards,geometry,units,moles,atoms\nmax_songs=512\nmax_playlists=50\nupdate=ok\n".utf8)
             .write(to: info.appendingPathComponent("info.txt"))
         let player = try PlayerCard(root: root)
         let filenames = [
@@ -94,7 +101,7 @@ private enum PageSnapshots {
         }
         try capture(PlayerModel(previewDisconnected: true), .playlists, "connect")
         for page in Page.allCases {
-            try capture(model, page, page.rawValue.lowercased())
+            try capture(model, page, page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))
         }
         model.selectedPlaylist = name
         try capture(model, .playlists, "playlist-editor")
@@ -102,7 +109,7 @@ private enum PageSnapshots {
         model.selectedPlaylist = nil
         try capture(PlayerModel(previewDisconnected: true), .playlists, "connect-dark")
         for page in Page.allCases {
-            try capture(model, page, page.rawValue.lowercased() + "-dark")
+            try capture(model, page, page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-") + "-dark")
         }
         model.selectedPlaylist = name
         try capture(model, .playlists, "playlist-editor-dark")

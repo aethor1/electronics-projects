@@ -10,6 +10,7 @@ final class PlayerModel: ObservableObject {
         let details: String
     }
 
+    let converter = YouTubeConverter()
     @Published private(set) var card: PlayerCard?
     @Published private(set) var data: CardSnapshot?
     @Published private(set) var busy: String?
@@ -29,20 +30,15 @@ final class PlayerModel: ObservableObject {
             card = previewCard
             data = try? previewCard.snapshot()
             selectedDeck = data?.flashcardDecks?.first?.id
-            release = MP3Release(tag_name: "mp3-v1.1.0", draft: false, assets: [])
-            checkedUpdates = true
         }
     }
 
     var canEdit: Bool { card != nil && data != nil && busy == nil }
     var hasAppUpdate: Bool {
-        guard let version = release?.version else { return false }
-        return ReleaseService.installedVersion.map { version > $0 } ?? true
+        Updates.hasAppUpdate(latest: release?.version, installed: ReleaseService.installedVersion)
     }
     var hasFirmwareUpdate: Bool {
-        guard let version = release?.version else { return false }
-        guard let installed = data?.info.version else { return true }
-        return version > installed
+        Updates.hasPlayerUpdate(latest: release?.version, installed: data?.info.version)
     }
 
     func refreshConnection() {
@@ -94,6 +90,9 @@ final class PlayerModel: ObservableObject {
 
     func eject() {
         guard let card, busy == nil, !preview else { return }
+        guard deckDrafts.isEmpty else {
+            return report("Eject player", PlayerError.invalid("Save or discard your changes in Flashcards before ejecting."))
+        }
         problem = nil
         do {
             try NSWorkspace.shared.unmountAndEjectDevice(at: card.root)
@@ -146,14 +145,16 @@ final class PlayerModel: ObservableObject {
     func checkUpdates() {
         guard busy == nil, !preview else { return }
         begin("Check for updates")
+        release = nil
+        checkedUpdates = false
         Task {
             defer { busy = nil }
             do {
                 release = try await ReleaseService.latest()
                 checkedUpdates = true
-                if release == nil { status = "No updates have been published yet." }
+                status = Updates.summary(latest: release?.version, app: ReleaseService.installedVersion, player: data?.info)
             } catch {
-                report("Check for updates", error, fallback: "Could not check for updates. Check your internet connection and try again.")
+                report("Check for updates", error, fallback: Updates.checkFailure(error))
             }
         }
     }
@@ -183,7 +184,9 @@ final class PlayerModel: ObservableObject {
     }
 
     func updateApp() {
-        guard busy == nil, let release, hasAppUpdate, !preview, let id = Bundle.main.bundleIdentifier else { return }
+        guard busy == nil, !converter.busy, let release, hasAppUpdate, !preview, let id = Bundle.main.bundleIdentifier else { return }
+        let unsaved = PlayerError.invalid("Save or discard your flashcard changes, then update the app.")
+        guard deckDrafts.isEmpty else { return report("Install Mac app update", unsaved) }
         begin("Install Mac app update")
         let installed = Bundle.main.bundleURL
         Task {
@@ -193,6 +196,7 @@ final class PlayerModel: ObservableObject {
                 let staging = candidate.deletingLastPathComponent().deletingLastPathComponent()
                 var cleanUp = true
                 defer { if cleanUp { try? FileManager.default.removeItem(at: staging) } }
+                guard deckDrafts.isEmpty else { throw unsaved }
                 try ReleaseService.swapApp(installed, with: candidate)
                 do {
                     let configuration = NSWorkspace.OpenConfiguration()
@@ -204,6 +208,7 @@ final class PlayerModel: ObservableObject {
                     cleanUp = true
                     throw error
                 }
+                try? FileManager.default.removeItem(at: staging)
                 NSApp.terminate(nil)
             } catch {
                 report("Install Mac app update", error, fallback: error is PlayerError ? nil :

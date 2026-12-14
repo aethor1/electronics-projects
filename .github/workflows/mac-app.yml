@@ -21,15 +21,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Test the player library
+      - name: Test the player library and convert generated audio
+        env:
+          MP3_TEST_DOWNLOADS: "1"
         run: python3 ci-annotate.py swift test
       - name: Build and sign both architectures
         run: python3 ci-annotate.py bash build-app.sh
       - name: Render the app pages
         run: |
           python3 ci-annotate.py 'build/MP3 Player.app/Contents/MacOS/SendToMP3' --render-pages build/pages
-          for page in connect playlists playlist-editor songs flashcards player updates; do
-            if [[ ! -s "build/pages/$page.png" ]]; then
+          for page in connect playlists playlist-editor songs youtube-to-mp3 flashcards player updates; do
+            if [[ ! -s "build/pages/$page.png" || ! -s "build/pages/$page-dark.png" ]]; then
               echo "::error::Missing page preview for $page"
               exit 1
             fi

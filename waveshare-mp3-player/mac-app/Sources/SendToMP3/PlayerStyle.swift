@@ -13,6 +13,7 @@ extension Page {
         switch self {
         case .playlists: return .grape
         case .songs: return .punch
+        case .youtube: return .red
         case .flashcards: return .lagoon
         case .player: return .indigo
         case .updates: return .blue
@@ -110,5 +111,32 @@ struct PrimaryAction: ButtonStyle {
             .brightness(configuration.isPressed ? -0.12 : 0)
             .opacity(enabled ? 1 : 0.5)
             .contentShape(Capsule())
+    }
+}
+
+enum MacAppearance: String, CaseIterable {
+    case system = "Auto"
+    case light = "Light"
+    case dark = "Dark"
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+struct AppearancePicker: View {
+    @AppStorage("macAppearance") private var appearance = MacAppearance.system
+
+    var body: some View {
+        Picker("Mac appearance", selection: $appearance) {
+            ForEach(MacAppearance.allCases, id: \.self) { style in
+                Text(style.rawValue).tag(style)
+            }
+        }
+        .help("Auto follows the appearance of your Mac.")
     }
 }

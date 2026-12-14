@@ -11,11 +11,9 @@ struct MP3Release: Decodable, Sendable {
 
     let tag_name: String
     let draft: Bool
+    let prerelease: Bool
     let assets: [Asset]
-    var version: Version? {
-        guard tag_name.hasPrefix("mp3-v") else { return nil }
-        return Version(String(tag_name.dropFirst(5)))
-    }
+    var version: Version? { Updates.version(tag: tag_name) }
 
     func asset(_ name: String) throws -> URL {
         guard let url = assets.first(where: { $0.name == name })?.browser_download_url,
@@ -36,12 +34,12 @@ enum ReleaseService {
         var next: URL? = URL(string: "https://api.github.com/repos/aethor1/electronics-projects/releases?per_page=100")
         var latest: MP3Release?
         while let page = next {
-            var request = URLRequest(url: page, timeoutInterval: 30)
+            var request = URLRequest(url: page, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
             let (data, response) = try await URLSession.shared.data(for: request)
             let http = try requireSuccess(response)
-            for release in try JSONDecoder().decode([MP3Release].self, from: data) where !release.draft {
+            for release in try JSONDecoder().decode([MP3Release].self, from: data) where !release.draft && !release.prerelease {
                 guard let version = release.version else { continue }
                 if let current = latest?.version, current >= version { continue }
                 latest = release
