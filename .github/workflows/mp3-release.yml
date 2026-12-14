@@ -68,7 +68,7 @@ jobs:
           MP3_VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir release
-          cp "mac-app/build/Send-to-MP3-Player.zip" release/
+          cp mac-app/build/{MP3-Player,Send-to-MP3-Player}.zip release/
           cp ".pio/build/$PLATFORMIO_ENV/firmware.bin" release/
           python - <<'PY'
           import hashlib
@@ -106,4 +106,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
-            release/firmware.bin release/firmware.txt release/Send-to-MP3-Player.zip
+            release/firmware.bin release/firmware.txt release/MP3-Player.zip release/Send-to-MP3-Player.zip

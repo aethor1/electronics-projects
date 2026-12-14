@@ -1,0 +1,47 @@
+import AppKit
+import SwiftUI
+
+struct PlaylistArtwork: View {
+    let name: String
+    var custom: URL? = nil
+
+    private static let photos: [URL] = {
+        let directory = Artwork.folder.appendingPathComponent("Artists")
+        return ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["jpg", "png"].contains($0.pathExtension.lowercased()) }
+    }()
+
+    private var photo: NSImage? {
+        if let custom, let image = NSImage(contentsOf: custom) { return image }
+        guard let url = Self.photos.first(where: {
+            $0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) == .orderedSame
+        }) else { return nil }
+        return NSImage(contentsOf: url)
+    }
+
+    var body: some View {
+        Rectangle().fill(.clear).aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let photo {
+                    Image(nsImage: photo).resizable().scaledToFill()
+                } else if name.caseInsensitiveCompare("marQ") == .orderedSame {
+                    AsyncImage(url: URL(string: "https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages211/v4/3e/5e/ab/3e5eabac-b329-6c20-8ede-110e483c5922/file_cropped.png/486x486bb.png")) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: { placeholder }
+                } else {
+                    placeholder
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private var placeholder: some View {
+        let colors: [Color] = [.purple, .indigo, .pink, .teal, .blue, .orange]
+        let color = colors[name.utf8.reduce(0) { $0 + Int($1) } % colors.count]
+        return LinearGradient(colors: [color, .black.opacity(0.86)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay {
+                Image(systemName: "music.note.list").font(.system(size: 32, weight: .medium)).foregroundStyle(.white)
+            }
+    }
+}

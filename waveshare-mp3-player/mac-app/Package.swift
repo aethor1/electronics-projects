@@ -13,7 +13,7 @@ let package = Package(
         .executableTarget(
             name: "SendToMP3",
             dependencies: ["PlayerCore"],
-            exclude: ["Downloader.swift", "Tools.swift", "Library.swift", "PlayerConfig.swift", "PlayerLink.swift"]
+            exclude: ["Resources", "Downloader.swift", "Tools.swift", "Library.swift", "PlayerConfig.swift", "PlayerLink.swift"]
         ),
         .testTarget(name: "PlayerCoreTests", dependencies: ["PlayerCore"])
     ]

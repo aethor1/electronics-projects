@@ -74,12 +74,12 @@ enum ReleaseService {
         let fm = FileManager.default
         guard installed.pathExtension == "app",
               fm.isWritableFile(atPath: installed.deletingLastPathComponent().path) else {
-            throw PlayerError.invalid("Move Send to MP3 Player to the Applications folder in your home folder, open it there, then try again.")
+            throw PlayerError.invalid("Move MP3 Player to the Applications folder in your home folder, open it there, then try again.")
         }
         let destination = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                      appropriateFor: installed, create: true)
         do {
-            let (temporary, response) = try await URLSession.shared.download(from: release.asset("Send-to-MP3-Player.zip"))
+            let (temporary, response) = try await URLSession.shared.download(from: release.asset("MP3-Player.zip"))
             defer { try? fm.removeItem(at: temporary) }
             _ = try requireSuccess(response)
             let zip = destination.appendingPathComponent("Update.zip")
@@ -88,7 +88,7 @@ enum ReleaseService {
             try fm.createDirectory(at: extracted, withIntermediateDirectories: false)
             try run("/usr/bin/unzip", ["-tq", zip.path], failure: "The app download is damaged. Try downloading it again.")
             try run("/usr/bin/ditto", ["-x", "-k", zip.path, extracted.path], failure: "The app download could not be opened.")
-            let candidate = extracted.appendingPathComponent("Send to MP3 Player.app", isDirectory: true)
+            let candidate = extracted.appendingPathComponent("MP3 Player.app", isDirectory: true)
             guard let bundle = Bundle(url: candidate), bundle.bundleIdentifier == bundleID,
                   let executable = bundle.executableURL, fm.isExecutableFile(atPath: executable.path),
                   let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,

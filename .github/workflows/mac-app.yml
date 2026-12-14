@@ -27,8 +27,8 @@ jobs:
         run: python3 ci-annotate.py bash build-app.sh
       - name: Render the app pages
         run: |
-          python3 ci-annotate.py 'build/Send to MP3 Player.app/Contents/MacOS/SendToMP3' --render-pages build/pages
-          for page in playlists songs player updates find-music; do
+          python3 ci-annotate.py 'build/MP3 Player.app/Contents/MacOS/SendToMP3' --render-pages build/pages
+          for page in connect playlists playlist-editor songs flashcards player updates; do
             if [[ ! -s "build/pages/$page.png" ]]; then
               echo "::error::Missing page preview for $page"
               exit 1
@@ -39,6 +39,6 @@ jobs:
         with:
           name: mp3-mac-app-and-previews
           path: |
-            waveshare-mp3-player/mac-app/build/Send-to-MP3-Player.zip
+            waveshare-mp3-player/mac-app/build/MP3-Player.zip
             waveshare-mp3-player/mac-app/build/pages/*.png
           if-no-files-found: error

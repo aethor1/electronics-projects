@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Send to MP3 Player</string>
+    <string>MP3 Player</string>
     <key>CFBundleDisplayName</key>
-    <string>Send to MP3 Player</string>
+    <string>MP3 Player</string>
     <key>CFBundleIdentifier</key>
     <string>local.addy.sendtomp3</string>
     <key>CFBundleExecutable</key>

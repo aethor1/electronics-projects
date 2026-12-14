@@ -22,12 +22,11 @@ final class PlayerModel: ObservableObject {
     @Published var deckDrafts: [String: [Flashcard]] = [:]
     private let preview: Bool
 
-    init(previewCard: PlayerCard? = nil) {
-        preview = previewCard != nil
+    init(previewCard: PlayerCard? = nil, previewDisconnected: Bool = false) {
+        preview = previewCard != nil || previewDisconnected
         if let previewCard {
             card = previewCard
             data = try? previewCard.snapshot()
-            selectedPlaylist = data?.playlists.first?.id
             selectedDeck = data?.flashcardDecks?.first?.id
             release = MP3Release(tag_name: "mp3-v1.1.0", draft: false, assets: [])
             checkedUpdates = true
@@ -65,6 +64,8 @@ final class PlayerModel: ObservableObject {
             selectedDeck = nil
             deckDrafts = [:]
         }
+        problem = nil
+        status = nil
         card = found
         data = nil
         guard let found else { return }
@@ -78,9 +79,7 @@ final class PlayerModel: ObservableObject {
 
     private func repairSelection() {
         if data?.playlists.contains(where: { $0.id == selectedPlaylist }) != true {
-            selectedPlaylist = data?.playlists.first?.id
-            release = MP3Release(tag_name: "mp3-v1.1.0", draft: false, assets: [])
-            checkedUpdates = true
+            selectedPlaylist = nil
         }
         if let decks = data?.flashcardDecks {
             if !decks.contains(where: { $0.id == selectedDeck }) { selectedDeck = decks.first?.id }
@@ -96,8 +95,9 @@ final class PlayerModel: ObservableObject {
         problem = nil
         do {
             try NSWorkspace.shared.unmountAndEjectDevice(at: card.root)
+            let updating = status?.hasPrefix("Update copied.") == true
             setCard(nil)
-            status = status?.hasPrefix("Update copied.") == true
+            status = updating
                 ? "Keep the player plugged in until the update finishes and it restarts."
                 : "You can unplug the player now."
         } catch {

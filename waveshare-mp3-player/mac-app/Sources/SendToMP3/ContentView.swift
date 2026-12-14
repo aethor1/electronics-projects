@@ -10,7 +10,6 @@ enum Page: String, CaseIterable, Identifiable {
     case flashcards = "Flashcards"
     case player = "Player"
     case updates = "Updates"
-    case findMusic = "Find music"
 
     var id: Self { self }
     var icon: String {
@@ -20,7 +19,6 @@ enum Page: String, CaseIterable, Identifiable {
         case .flashcards: return "rectangle.on.rectangle"
         case .player: return "ipod"
         case .updates: return "arrow.down.circle"
-        case .findMusic: return "magnifyingglass"
         }
     }
 }
@@ -32,65 +30,90 @@ struct ContentView: View {
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            VStack(alignment: .leading, spacing: 16) {
-                Text(page.rawValue).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                if page != .updates && page != .findMusic && model.data == nil {
-                    disconnected
-                } else {
-                    currentPage
+        VStack(spacing: 0) {
+            if model.card == nil {
+                ConnectionGuide()
+            } else if model.data == nil {
+                VStack(spacing: 14) {
+                    Label("Couldn’t read the player", systemImage: "externaldrive.badge.exclamationmark")
+                        .font(.title2.bold())
+                    HStack {
+                        Button("Eject") { model.eject() }
+                        Button("Try Again") { model.reload() }.buttonStyle(.borderedProminent)
+                    }
+                    .disabled(model.busy != nil)
                 }
-                feedback
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HStack(spacing: 0) {
+                    sidebar
+                    Divider()
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(page.rawValue).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                        currentPage
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if model.busy != nil || model.problem != nil || model.status != nil {
+                Divider()
+                feedback
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+            }
         }
-        .onAppear {
-            model.refreshConnection()
-            if page == .updates && !model.checkedUpdates { model.checkUpdates() }
-        }
+        .onAppear { model.refreshConnection() }
         .onReceive(timer) { _ in model.refreshConnection() }
+        .onChange(of: model.card) { card in
+            if card == nil { page = .playlists }
+        }
         .onChange(of: page) { newPage in
             if newPage == .updates && !model.checkedUpdates { model.checkUpdates() }
         }
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("MP3 Player")
-                .font(.headline)
-                .padding(.bottom, 10)
-            ForEach(Page.allCases) { item in
-                Button { page = item } label: {
-                    Label(item.rawValue, systemImage: item.icon)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 8)
-                        .background(page == item ? Color.accentColor.opacity(0.18) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 7))
+        VStack(spacing: 0) {
+            List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
+                Section("Library") {
+                    ForEach([Page.playlists, .songs, .flashcards]) { item in
+                        Label(item.rawValue, systemImage: item.icon).tag(item)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(page == item ? .isSelected : [])
+                Section("Device") {
+                    ForEach([Page.player, .updates]) { item in
+                        Label(item.rawValue, systemImage: item.icon).tag(item)
+                    }
+                }
             }
-            Spacer()
+            .listStyle(.sidebar)
+            .padding(.top, 10)
             Divider()
-            Label(model.card == nil ? "Player disconnected" : "Player connected",
-                  systemImage: model.card == nil ? "externaldrive.badge.xmark" : "externaldrive.fill")
-                .font(.caption.weight(.medium))
-            if model.card != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Connected", systemImage: "externaldrive.fill")
+                    .font(.headline)
+                if let data = model.data {
+                    Text("\(data.songs.count) of \(data.info.maxSongs) songs")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 HStack {
-                    Button("Eject") { model.eject() }.keyboardShortcut("e", modifiers: .command)
+                    Button { model.eject() } label: {
+                        Label("Eject", systemImage: "eject.fill").frame(maxWidth: .infinity)
+                    }
+                    .help("Eject before unplugging the player")
+                    .keyboardShortcut("e", modifiers: .command)
                     Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
                         .help("Refresh player")
                         .accessibilityLabel("Refresh player")
+                        .keyboardShortcut("r", modifiers: .command)
                 }
                 .disabled(model.busy != nil)
             }
+            .padding(16)
         }
-        .padding(16)
-        .frame(width: 182)
+        .frame(width: 186)
         .background(.regularMaterial)
     }
 
@@ -105,21 +128,7 @@ struct ContentView: View {
                     .id((model.card?.root.path ?? "") + "\n" + data.settings.text())
             }
         case .updates: UpdatesPage(model: model)
-        case .findMusic: FindMusicPage()
         }
-    }
-
-    private var disconnected: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "cable.connector").font(.system(size: 32)).foregroundStyle(.secondary)
-            Text(model.card == nil ? "Connect your player" : "Could not read the player").font(.title2.bold())
-            if model.card == nil {
-                Text("Plug the player into your Mac, then choose Add > USB drive on the player.")
-            } else {
-                Button("Try Again") { model.reload() }
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .center)
     }
 
     @ViewBuilder private var feedback: some View {
@@ -140,18 +149,6 @@ struct ContentView: View {
             Label(status, systemImage: "checkmark.circle")
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-@MainActor
-struct FindMusicPage: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: "music.note").font(.system(size: 32)).foregroundStyle(.secondary)
-            Text("Find music is coming later.").font(.title2.weight(.semibold))
-            Text("To add MP3s you already have, go to Songs.").foregroundStyle(.secondary)
-        }
-        .frame(maxHeight: .infinity, alignment: .center)
     }
 }
 
@@ -226,13 +223,22 @@ struct SongsPage: View {
                 TextField("Search songs or artists", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Search songs or artists")
-                Button("Import MP3s…", action: pickFiles).disabled(!model.canEdit)
+                Button("Import MP3s…", action: pickFiles)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(!model.canEdit)
             }
             if grouped.isEmpty {
-                Spacer()
-                Text(query.isEmpty ? "Drop MP3s here or choose Import MP3s." : "No songs match your search.")
-                    .foregroundStyle(.secondary)
-                Spacer()
+                VStack(spacing: 10) {
+                    Image(systemName: query.isEmpty ? "music.note" : "magnifyingglass").font(.largeTitle)
+                    Text(query.isEmpty ? "Add your first song" : "No matching songs").font(.title2.bold())
+                    if query.isEmpty {
+                        Text("Drop MP3s here or click Import MP3s above.").foregroundStyle(.secondary)
+                    } else {
+                        Button("Clear Search") { query = "" }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(grouped, id: \.key) { group in
@@ -243,9 +249,10 @@ struct SongsPage: View {
                 }
                 .listStyle(.inset)
             }
-            Text("Drop MP3 files from Finder to add them to the player.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if !grouped.isEmpty {
+                Text("You can also drag MP3 files here from Finder.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(targeted ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8))

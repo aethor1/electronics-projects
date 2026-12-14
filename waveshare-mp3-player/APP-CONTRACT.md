@@ -52,6 +52,7 @@ color.accent=7C2DF2
 - One absolute card path per line, in playing order: `/Music/Laufey/Valentine.mp3`. Lines starting with `#` are ignored.
 - When the app deletes or renames a song it must also fix the playlists.
 - The player may remove lines for songs deleted on the player.
+- An artist preset creates a normal playlist from one artist folder when selected. Custom covers stay on the Mac. Neither adds new files or fields to the card.
 
 ## Flashcards
 
@@ -78,7 +79,8 @@ sha256=<64 lowercase hex digits>
 ## Releases
 
 A GitHub release tagged `mp3-v<version>` holds `firmware.bin`, `firmware.txt` (same format as `update.txt`) and
-`Send-to-MP3-Player.zip` (the Mac app). App and firmware share one version number.
+`MP3-Player.zip` (the Mac app). Keep `Send-to-MP3-Player.zip` with the legacy bundle folder name for the 1.0.0 updater.
+App and firmware share one version number.
 
 ## File rules
 

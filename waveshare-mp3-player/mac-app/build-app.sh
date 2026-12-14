@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-app="build/Send to MP3 Player.app"
+app="build/MP3 Player.app"
 version="${1:-$(sed -nE 's/^[[:space:]]*constexpr char kFirmwareVersion\[\][[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*;.*/\1/p' ../include/PlayerConfig.h)}"
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Could not read the three-part firmware version." >&2
@@ -19,10 +19,19 @@ mkdir -p "$app/Contents/MacOS"
 lipo -create "$arm_bin" "$intel_bin" -output "$app/Contents/MacOS/SendToMP3"
 chmod +x "$app/Contents/MacOS/SendToMP3"
 lipo "$app/Contents/MacOS/SendToMP3" -verify_arch arm64 x86_64
+cp -R Sources/SendToMP3/Resources "$app/Contents/Resources"
+for screen in play add usb; do
+    test -s "$app/Contents/Resources/Connect/$screen.png"
+done
+test -s "$app/Contents/Resources/Artists/Credits.txt"
 cp Info.plist "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-rm -f "build/Send-to-MP3-Player.zip"
-ditto -c -k --keepParent "$app" "build/Send-to-MP3-Player.zip"
+rm -f "build/MP3-Player.zip" "build/Send-to-MP3-Player.zip"
+ditto -c -k --keepParent "$app" "build/MP3-Player.zip"
+legacy="$(mktemp -d)"
+trap 'rm -rf "$legacy"' EXIT
+ditto "$app" "$legacy/Send to MP3 Player.app"
+ditto -c -k --keepParent "$legacy/Send to MP3 Player.app" "build/Send-to-MP3-Player.zip"

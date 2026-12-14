@@ -48,6 +48,10 @@ public struct Playlist: Identifiable, Equatable, Sendable {
     public var name: String { String(filename.dropLast(5)) }
     public var id: String { filename }
 
+    static func filename(for name: String) -> String {
+        FATName.part(name, fallback: "Playlist", suffix: ".m3u8")
+    }
+
     public static func paths(in text: String) -> [String] {
         text.split(whereSeparator: \.isNewline).compactMap {
             let line = $0.drop(while: { $0 == "\u{FEFF}" })
@@ -60,12 +64,28 @@ public struct Playlist: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct ArtistPreset: Identifiable, Equatable, Sendable {
+    public let artist: String
+    public let songs: [String]
+    public var id: String { FATName.key(artist) }
+}
+
 public struct CardSnapshot: Sendable {
     public let info: PlayerInfo
     public let settings: Settings
     public let songs: [CardSong]
     public let playlists: [Playlist]
     public let flashcardDecks: [FlashcardDeck]?
+
+    public var artistPresets: [ArtistPreset] {
+        let existing = Set(playlists.map { FATName.key($0.filename) })
+        let groups = Dictionary(grouping: songs) { FATName.key($0.artist) }
+        return groups.compactMap { key, tracks -> ArtistPreset? in
+            guard let artist = tracks.first?.artist, !key.isEmpty, key != FATName.key("Unknown Artist"),
+                  !existing.contains(FATName.key(Playlist.filename(for: artist))) else { return nil }
+            return ArtistPreset(artist: artist, songs: tracks.map(\.path))
+        }.sorted { $0.artist.localizedStandardCompare($1.artist) == .orderedAscending }
+    }
 }
 
 public struct PlayerCard: Equatable, Sendable {
@@ -233,19 +253,31 @@ public struct PlayerCard: Equatable, Sendable {
     }
 
     public func createPlaylist(_ name: String) throws -> String {
+        try createPlaylist(name, paths: [], state: snapshot())
+    }
+
+    public func createArtistPlaylist(_ artist: String) throws -> String {
         let state = try snapshot()
+        let key = FATName.key(artist)
+        guard let preset = state.artistPresets.first(where: { $0.id == key }) else {
+            throw PlayerError.invalid("That playlist already exists or the artist has no songs on the player.")
+        }
+        return try createPlaylist(preset.artist, paths: preset.songs, state: state)
+    }
+
+    private func createPlaylist(_ name: String, paths: [String], state: CardSnapshot) throws -> String {
         guard state.playlists.count < state.info.maxPlaylists else {
             throw PlayerError.limit("The player can hold up to \(state.info.maxPlaylists) playlists.")
         }
         let folder = try directory(root, "Playlists", create: true)
-        let filename = FATName.part(name, fallback: "Playlist", suffix: ".m3u8")
-        try write(Data(), to: folder.appendingPathComponent(filename), replacing: false)
+        let filename = Playlist.filename(for: name)
+        try writePlaylist(paths, to: folder.appendingPathComponent(filename), maxSongs: state.info.maxSongs, replacing: false)
         return filename
     }
 
     public func renamePlaylist(_ list: Playlist, to name: String) throws -> String {
         let folder = try directory(root, "Playlists")
-        let filename = FATName.part(name, fallback: "Playlist", suffix: ".m3u8")
+        let filename = Playlist.filename(for: name)
         if filename != list.filename {
             let destination = folder.appendingPathComponent(filename)
             try ensureAvailable(destination, except: list.filename)
@@ -260,18 +292,18 @@ public struct PlayerCard: Equatable, Sendable {
 
     public func savePlaylist(_ list: Playlist, paths: [String]) throws {
         let info = try PlayerInfo(text(directory(root, "Player"), "info.txt"))
-        guard paths.count <= info.maxSongs else {
-            throw PlayerError.limit("This playlist can hold up to \(info.maxSongs) songs.")
-        }
-        try writePlaylist(paths, to: directory(root, "Playlists").appendingPathComponent(list.filename))
+        try writePlaylist(paths, to: directory(root, "Playlists").appendingPathComponent(list.filename), maxSongs: info.maxSongs)
     }
 
-    private func writePlaylist(_ paths: [String], to url: URL) throws {
+    private func writePlaylist(_ paths: [String], to url: URL, maxSongs: Int = .max, replacing: Bool = true) throws {
+        guard paths.count <= maxSongs else {
+            throw PlayerError.limit("This playlist can hold up to \(maxSongs) songs.")
+        }
         let text = paths.isEmpty ? "" : paths.map(\.precomposedStringWithCanonicalMapping).joined(separator: "\n") + "\n"
         guard Playlist.paths(in: text) == paths else {
             throw PlayerError.invalid("This playlist contains a song with an invalid file path.")
         }
-        try write(Data(text.utf8), to: url)
+        try write(Data(text.utf8), to: url, replacing: replacing)
     }
 
     public func saveSettings(_ settings: Settings) throws {

@@ -8,7 +8,7 @@ struct SendToMP3App: App {
     @StateObject private var model = PlayerModel()
 
     var body: some Scene {
-        WindowGroup("Send to MP3 Player") {
+        WindowGroup("MP3 Player") {
             ContentView(model: model)
                 .frame(minWidth: 900, minHeight: 610)
         }
@@ -49,18 +49,21 @@ private enum PageSnapshots {
         try Data("version=1.0.0\napps=chess:Chess,dots:Dots & Boxes\nmax_songs=512\nmax_playlists=50\nupdate=ok\n".utf8)
             .write(to: info.appendingPathComponent("info.txt"))
         let player = try PlayerCard(root: root)
-        for filename in ["Laufey - Valentine.mp3", "Laufey - From The Start.mp3", "Beyoncé - Halo.mp3", "Édith Piaf - La Vie en rose.mp3"] {
-            try Data([0xFF, 0xFB]).write(to: root.appendingPathComponent(filename))
-        }
-        let imported = try player.importSongs(
-            ["Laufey - Valentine.mp3", "Laufey - From The Start.mp3", "Beyoncé - Halo.mp3", "Édith Piaf - La Vie en rose.mp3"]
-                .map { root.appendingPathComponent($0) }
-        )
+        let filenames = [
+            "Laufey - Valentine.mp3", "Laufey - From The Start.mp3", "Beyoncé - Halo.mp3",
+            "Arctic Monkeys - 505.mp3", "Bruno Mars - Treasure.mp3", "Olivia Rodrigo - Deja Vu.mp3",
+            "Don Toliver - No Idea.mp3", "Malcolm Todd - Chest Pain.mp3"
+        ]
+        let files = filenames.map { root.appendingPathComponent($0) }
+        for file in files { try Data([0xFF, 0xFB]).write(to: file) }
+        let imported = try player.importSongs(files)
         let name = try player.createPlaylist("Sunday Favorites")
         let state = try player.snapshot()
         if let list = state.playlists.first(where: { $0.id == name }) {
             try player.savePlaylist(list, paths: [imported[0].path, imported[2].path, imported[3].path])
         }
+        _ = try player.createArtistPlaylist("Laufey")
+        _ = try player.createArtistPlaylist("Beyoncé")
         _ = try player.createDeck(StarterDeck.name, cards: StarterDeck.cards)
 
         let app = NSApplication.shared
@@ -70,7 +73,7 @@ private enum PageSnapshots {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         let model = PlayerModel(previewCard: player)
-        for page in Page.allCases {
+        func capture(_ model: PlayerModel, _ page: Page, _ slug: String) throws {
             let view = NSHostingView(rootView: ContentView(model: model, page: page)
                 .frame(width: size.width, height: size.height))
             view.frame = NSRect(origin: .zero, size: size)
@@ -86,9 +89,14 @@ private enum PageSnapshots {
             guard let png = bitmap.representation(using: .png, properties: [:]) else {
                 throw PlayerError.invalid("Could not save \(page.rawValue).")
             }
-            let slug = page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-")
             try png.write(to: output.appendingPathComponent(slug + ".png"))
         }
+        try capture(PlayerModel(previewDisconnected: true), .playlists, "connect")
+        for page in Page.allCases {
+            try capture(model, page, page.rawValue.lowercased())
+        }
+        model.selectedPlaylist = name
+        try capture(model, .playlists, "playlist-editor")
         window.orderOut(nil)
     }
 }
