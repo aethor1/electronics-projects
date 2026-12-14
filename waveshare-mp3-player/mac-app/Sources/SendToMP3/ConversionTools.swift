@@ -89,7 +89,9 @@ enum ConversionTools {
                 try fm.moveItem(at: file, to: binary)
             }
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
-            guard tool.matches(binary) else { throw PlayerError.invalid("Invalid \(tool.name) download.") }
+            guard tool.matches(binary) else {
+                throw PlayerError.invalid("Couldn’t verify \(tool.name). Check your connection and try again.")
+            }
             guard rename(binary.path, destination.path) == 0 else {
                 throw PlayerError.invalid("Couldn’t install \(tool.name) on this Mac. Check available space.")
             }

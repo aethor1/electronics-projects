@@ -30,7 +30,7 @@ public struct YouTubeVideo: Equatable, Sendable {
         self.url = url
     }
 
-    public func convert(tools: URL, downloads: URL = .downloadsDirectory, progress: (Double) -> Void) throws -> URL {
+    public func convert(tools: URL, downloads: URL = .downloadsDirectory, progress: (Double) -> Void) async throws -> URL {
         let fm = FileManager.default
         let staging = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
@@ -57,34 +57,40 @@ public struct YouTubeVideo: Equatable, Sendable {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = errorLog
+        try Task.checkCancellation()
         try process.run()
 
         var pending = Data()
         var finalPath = ""
-        while true {
-            let chunk = output.fileHandleForReading.availableData
-            if chunk.isEmpty { break }
-            pending.append(chunk)
-            while let end = pending.firstIndex(of: 0x0A) {
-                let line = String(decoding: pending[..<end], as: UTF8.self)
-                pending.removeSubrange(...end)
-                if line.hasPrefix("[download]") {
-                    if let range = line.range(of: #"\d+(\.\d+)?%"#, options: .regularExpression),
-                       let percent = Double(line[range].dropLast()) {
-                        progress(percent / 100)
+        await withTaskCancellationHandler {
+            while true {
+                let chunk = output.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                pending.append(chunk)
+                while let end = pending.firstIndex(of: 0x0A) {
+                    let line = String(decoding: pending[..<end], as: UTF8.self)
+                    pending.removeSubrange(...end)
+                    if line.hasPrefix("[download]") {
+                        if let range = line.range(of: #"\d+(\.\d+)?%"#, options: .regularExpression),
+                           let percent = Double(line[range].dropLast()) {
+                            progress(percent / 100)
+                        }
+                    } else if !line.isEmpty {
+                        finalPath = line
                     }
-                } else if !line.isEmpty {
-                    finalPath = line
                 }
             }
+        } onCancel: {
+            if process.isRunning { process.interrupt() }
         }
         process.waitUntilExit()
+        try Task.checkCancellation()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
             let log = String(decoding: try Data(contentsOf: errors), as: UTF8.self)
             let lines = log.split(whereSeparator: \.isNewline)
-            let detail: Substring = lines.last(where: { $0.hasPrefix("ERROR:") }) ?? lines.last
+            let detail = lines.last(where: { $0.hasPrefix("ERROR:") }) ?? lines.last
                 ?? "yt-dlp stopped with code \(process.terminationStatus)."
-            throw PlayerError.invalid("Couldn’t convert this video. \(detail)")
+            throw PlayerError.invalid(Self.explain(String(detail)))
         }
 
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
@@ -109,5 +115,30 @@ public struct YouTubeVideo: Equatable, Sendable {
                 copy += 1
             }
         }
+    }
+
+    public static func explain(_ detail: String) -> String {
+        let text = detail.lowercased()
+        let reasons: [([String], String)] = [
+            (["not a bot", "http error 429", "rate-limited", "try again later"],
+             "YouTube is refusing downloads from this internet connection right now. Wait an hour or so, then try again."),
+            (["confirm your age", "age-restricted", "inappropriate for some users"],
+             "This video is age-restricted, so it can’t be saved. Try a different video."),
+            (["private video"], "This video is private, so it can’t be saved. Try a different video."),
+            (["members-only", "members only", "join this channel"],
+             "This video is only for channel members, so it can’t be saved. Try a different video."),
+            (["in your country"], "This video isn’t available in your country. Try a different video."),
+            (["premieres in", "live event will begin"],
+             "This video hasn’t finished streaming yet. Try again after it ends."),
+            (["no space left"], "Your Mac is out of storage. Free up some space, then try again."),
+            (["urlopen error", "timed out", "connection", "network is unreachable", "failed to resolve", "nodename nor servname"],
+             "Couldn’t reach YouTube. Check your internet connection, then try again."),
+            (["unavailable", "not available", "has been removed", "terminated"],
+             "This video isn’t available anymore. Check the link, or try a different video."),
+            (["requested format", "no video formats"],
+             "YouTube didn’t offer the audio for this video. Try again later, or try a different video.")
+        ]
+        return reasons.first { $0.0.contains(where: text.contains) }?.1
+            ?? "Couldn’t save this video. Try again later, or try a different video.\n\nDetails: \(detail)"
     }
 }

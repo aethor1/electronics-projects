@@ -11,7 +11,8 @@ final class YouTubeConverter: ObservableObject {
     @Published var link = "" {
         didSet { if !busy && link != oldValue { stage = .idle } }
     }
-    @Published private(set) var stage = Stage.idle
+    @Published var stage = Stage.idle
+    private var task: Task<Void, Never>?
 
     var busy: Bool {
         switch stage {
@@ -24,21 +25,22 @@ final class YouTubeConverter: ObservableObject {
         guard !busy else { return }
         let link = self.link
         stage = .preparing
-        Task {
+        task = Task {
             do {
                 let video = try YouTubeVideo(link)
                 let tools = try await ConversionTools.prepare()
                 stage = .downloading(0)
-                let file = try await Task.detached(priority: .userInitiated) {
-                    try video.convert(tools: tools) { value in
-                        Task { @MainActor in self.show(value) }
-                    }
-                }.value
-                stage = .finished(file)
+                stage = .finished(try await video.convert(tools: tools) { value in
+                    Task { @MainActor in self.show(value) }
+                })
             } catch {
-                stage = .failed(error.localizedDescription)
+                stage = Task.isCancelled ? .idle : .failed(error.localizedDescription)
             }
         }
+    }
+
+    func cancel() {
+        task?.cancel()
     }
 
     private func show(_ value: Double) {
@@ -94,12 +96,15 @@ struct YouTubePage: View {
         switch converter.stage {
         case .idle:
             EmptyView()
-        case .preparing:
-            ProgressView("Getting ready…").progressViewStyle(.linear)
-        case let .downloading(value):
-            ProgressView("Downloading…", value: value)
-        case .converting:
-            ProgressView("Converting to MP3…").progressViewStyle(.linear)
+        case .preparing, .downloading, .converting:
+            HStack(spacing: 12) {
+                switch converter.stage {
+                case let .downloading(value): ProgressView("Downloading…", value: value)
+                case .converting: ProgressView("Converting to MP3…").progressViewStyle(.linear)
+                default: ProgressView("Getting ready… The first time can take a few minutes.").progressViewStyle(.linear)
+                }
+                Button("Cancel") { converter.cancel() }
+            }
         case let .failed(message):
             Label(message, systemImage: "exclamationmark.circle")
                 .fixedSize(horizontal: false, vertical: true)
@@ -114,6 +119,10 @@ struct YouTubePage: View {
                             .buttonStyle(PrimaryAction())
                             .disabled(!model.canEdit)
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    }
+                    if model.card == nil {
+                        Text("To send it, plug in the player, then tap Add and USB drive on it.")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

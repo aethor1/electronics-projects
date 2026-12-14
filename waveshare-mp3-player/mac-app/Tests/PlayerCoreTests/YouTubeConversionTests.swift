@@ -18,7 +18,7 @@ final class YouTubeConversionTests: XCTestCase {
         try fm.removeItem(at: root)
     }
 
-    private func convert(_ script: String, progress: (Double) -> Void = { _ in }) throws -> URL {
+    private func convert(_ script: String, progress: (Double) -> Void = { _ in }) async throws -> URL {
         let stub = tools.appendingPathComponent("yt-dlp")
         let setup = """
         #!/bin/sh
@@ -35,7 +35,7 @@ final class YouTubeConversionTests: XCTestCase {
         """
         try Data((setup + script + "\n").utf8).write(to: stub)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
-        return try YouTubeVideo("https://youtu.be/dQw4w9WgXcQ")
+        return try await YouTubeVideo("https://youtu.be/dQw4w9WgXcQ")
             .convert(tools: tools, downloads: downloads, progress: progress)
     }
 
@@ -66,9 +66,9 @@ final class YouTubeConversionTests: XCTestCase {
         }
     }
 
-    func testConvertsWithExactArgumentsAndCleansUp() throws {
+    func testConvertsWithExactArgumentsAndCleansUp() async throws {
         var values: [Double] = []
-        let file = try convert("""
+        let file = try await convert("""
         echo '[download]  42.5% of 3.00MiB'
         echo '[download] 100% of 3.00MiB'
         echo 'WARNING: harmless' >&2
@@ -91,29 +91,35 @@ final class YouTubeConversionTests: XCTestCase {
         ])
     }
 
-    func testKeepsExistingDownloads() throws {
+    func testKeepsExistingDownloads() async throws {
         let existing = downloads.appendingPathComponent("Café [dQw4w9WgXcQ].mp3")
         try Data("original".utf8).write(to: existing)
         let script = "printf new > \"$song\"; echo \"$song\""
-        XCTAssertEqual(try convert(script).lastPathComponent, "Café [dQw4w9WgXcQ] (2).mp3")
-        XCTAssertEqual(try convert(script).lastPathComponent, "Café [dQw4w9WgXcQ] (3).mp3")
+        let second = try await convert(script)
+        let third = try await convert(script)
+        XCTAssertEqual(second.lastPathComponent, "Café [dQw4w9WgXcQ] (2).mp3")
+        XCTAssertEqual(third.lastPathComponent, "Café [dQw4w9WgXcQ] (3).mp3")
         XCTAssertEqual(try Data(contentsOf: existing), Data("original".utf8))
     }
 
-    func testReportsToolErrorsAndCleansUp() throws {
-        XCTAssertThrowsError(try convert("""
-        printf partial > "$song"
-        echo 'ERROR: Video unavailable' >&2
-        echo 'extra detail' >&2
-        exit 1
-        """)) { error in
-            XCTAssertTrue(error.localizedDescription.contains("ERROR: Video unavailable"), error.localizedDescription)
+    func testReportsToolErrorsAndCleansUp() async throws {
+        do {
+            _ = try await convert("""
+            printf partial > "$song"
+            echo 'ERROR: [youtube] dQw4w9WgXcQ: Something new broke' >&2
+            echo 'extra detail' >&2
+            exit 1
+            """)
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Couldn’t save this video. Try again later, or try a different video."
+                           + "\n\nDetails: ERROR: [youtube] dQw4w9WgXcQ: Something new broke")
         }
         XCTAssertFalse(fm.fileExists(atPath: try recorded("staging")))
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: downloads.path), [])
     }
 
-    func testRejectsAnythingButOneRegularMP3() throws {
+    func testRejectsAnythingButOneRegularMP3() async throws {
         for script in [
             "exit 0",
             "echo \"$song\"",
@@ -123,9 +129,54 @@ final class YouTubeConversionTests: XCTestCase {
             "printf a > \"$song\"; printf b > \"$out/other.mp3\"; echo \"$song\"",
             "printf a > \"$song\"; echo \"$out/other.mp3\""
         ] {
-            XCTAssertThrowsError(try convert(script), script)
+            do {
+                _ = try await convert(script)
+                XCTFail(script)
+            } catch {}
             XCTAssertFalse(fm.fileExists(atPath: try recorded("staging")), script)
             XCTAssertEqual(try fm.contentsOfDirectory(atPath: downloads.path), [], script)
         }
+    }
+
+    func testExplainsCommonErrorsInPlainWords() {
+        let cases = [
+            "ERROR: [youtube] YE7VzlLtp-4: Sign in to confirm you’re not a bot. Use --cookies-from-browser": "YouTube is refusing",
+            "ERROR: [youtube] x: Video unavailable. This content isn’t available, try again later.": "YouTube is refusing",
+            "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.": "This video is age-restricted",
+            "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video": "This video is private",
+            "ERROR: [youtube] x: Join this channel to get access to members-only content like this video": "This video is only for channel members",
+            "ERROR: [youtube] x: The uploader has not made this video available in your country": "This video isn’t available in your country",
+            "ERROR: [youtube] x: Premieres in 2 hours": "This video hasn’t finished streaming",
+            "ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader": "This video isn’t available anymore",
+            "ERROR: [youtube] x: Unable to download API page: <urlopen error [Errno 8] nodename nor servname provided, or not known>": "Couldn’t reach YouTube",
+            "ERROR: [youtube] x: Requested format is not available": "YouTube didn’t offer the audio",
+            "ERROR: Postprocessing: [Errno 28] No space left on device": "Your Mac is out of storage"
+        ]
+        for (log, start) in cases {
+            let message = YouTubeVideo.explain(log)
+            XCTAssertTrue(message.hasPrefix(start), "\(log) -> \(message)")
+            XCTAssertFalse(message.contains("cookies") || message.contains("ERROR"), message)
+        }
+    }
+
+    func testCancelInterruptsTheToolAndCleansUp() async throws {
+        let started = expectation(description: "progress")
+        let task = Task {
+            try await convert("""
+            trap 'printf stopped > "$tools/signal"; exit 1' INT
+            printf partial > "$song"
+            echo '[download]  10.0% of 3.00MiB'
+            while :; do sleep 0.1; done
+            """) { _ in started.fulfill() }
+        }
+        await fulfillment(of: [started], timeout: 30)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(try recorded("signal"), "stopped")
+        XCTAssertFalse(fm.fileExists(atPath: try recorded("staging")))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: downloads.path), [])
     }
 }

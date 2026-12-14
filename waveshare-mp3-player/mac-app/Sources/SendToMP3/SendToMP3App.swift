@@ -105,6 +105,16 @@ private enum PageSnapshots {
         }
         model.selectedPlaylist = name
         try capture(model, .playlists, "playlist-editor")
+        let states: [(YouTubeConverter.Stage, String)] = [
+            (.downloading(0.42), "progress"),
+            (.failed(YouTubeVideo.explain("ERROR: [youtube] YE7VzlLtp-4: Sign in to confirm you’re not a bot.")), "error"),
+            (.finished(URL(fileURLWithPath: "/Downloads/Big Buck Bunny [YE7VzlLtp-4].mp3")), "saved")
+        ]
+        for (stage, slug) in states {
+            model.converter.stage = stage
+            try capture(model, .youtube, "youtube-\(slug)")
+        }
+        model.converter.stage = .idle
         app.appearance = NSAppearance(named: .darkAqua)
         model.selectedPlaylist = nil
         try capture(PlayerModel(previewDisconnected: true), .playlists, "connect-dark")
@@ -113,6 +123,10 @@ private enum PageSnapshots {
         }
         model.selectedPlaylist = name
         try capture(model, .playlists, "playlist-editor-dark")
+        for (stage, slug) in states {
+            model.converter.stage = stage
+            try capture(model, .youtube, "youtube-\(slug)-dark")
+        }
         window.orderOut(nil)
     }
 }

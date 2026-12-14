@@ -35,12 +35,29 @@ jobs:
       - name: Render the app pages
         run: |
           python3 ci-annotate.py 'build/MP3 Player.app/Contents/MacOS/SendToMP3' --render-pages build/pages
-          for page in connect playlists playlist-editor songs youtube-to-mp3 flashcards player updates; do
+          for page in connect playlists playlist-editor songs youtube-to-mp3 youtube-progress youtube-error youtube-saved flashcards player updates; do
             if [[ ! -s "build/pages/$page.png" || ! -s "build/pages/$page-dark.png" ]]; then
               echo "::error::Missing page preview for $page"
               exit 1
             fi
           done
+      - name: Open the packaged app from its ZIP
+        run: |
+          rm -rf build/unzipped
+          mkdir build/unzipped
+          ditto -x -k build/MP3-Player.zip build/unzipped
+          app="build/unzipped/MP3 Player.app"
+          codesign --verify --strict "$app"
+          lipo "$app/Contents/MacOS/SendToMP3" -verify_arch arm64 x86_64
+          open "$app"
+          sleep 15
+          pgrep -x SendToMP3
+          screencapture -x build/pages/packaged-app.png
+          pkill -x SendToMP3
+          if ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -q SendToMP3; then
+            echo "::error::The packaged app crashed"
+            exit 1
+          fi
       - name: Upload app and page previews
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -49,3 +66,7 @@ jobs:
             waveshare-mp3-player/mac-app/build/MP3-Player.zip
             waveshare-mp3-player/mac-app/build/pages/*.png
           if-no-files-found: error
+      - name: Convert real YouTube videos, reported as blocked if YouTube refuses this runner
+        env:
+          MP3_TEST_YOUTUBE: "1"
+        run: python3 ci-annotate.py swift test --skip-build --filter DownloadTests.testRealYouTube

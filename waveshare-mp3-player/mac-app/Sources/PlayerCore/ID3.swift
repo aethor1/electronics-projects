@@ -1,9 +1,5 @@
 import Foundation
 
-public protocol MusicSource {
-    func finishedMP3s(in folder: URL) async throws -> [URL]
-}
-
 public struct SongMetadata: Equatable {
     public let artist: String
     public let title: String
