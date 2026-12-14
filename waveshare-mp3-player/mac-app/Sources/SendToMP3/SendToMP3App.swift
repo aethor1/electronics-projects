@@ -98,6 +98,14 @@ private enum PageSnapshots {
         }
         model.selectedPlaylist = name
         try capture(model, .playlists, "playlist-editor")
+        app.appearance = NSAppearance(named: .darkAqua)
+        model.selectedPlaylist = nil
+        try capture(PlayerModel(previewDisconnected: true), .playlists, "connect-dark")
+        for page in Page.allCases {
+            try capture(model, page, page.rawValue.lowercased() + "-dark")
+        }
+        model.selectedPlaylist = name
+        try capture(model, .playlists, "playlist-editor-dark")
         window.orderOut(nil)
     }
 }

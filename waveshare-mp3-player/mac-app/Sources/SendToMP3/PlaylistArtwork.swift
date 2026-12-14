@@ -49,11 +49,18 @@ struct PlaylistArtwork: View {
     }
 
     private var placeholder: some View {
-        let colors: [Color] = [.purple, .indigo, .pink, .teal, .blue, .orange]
-        let color = colors[name.utf8.reduce(0) { $0 + Int($1) } % colors.count]
-        return LinearGradient(colors: [color, .black.opacity(0.86)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let colors: [Color] = [.grape, .punch, .lagoon, .indigo, .pink, .mango]
+        let index = name.utf8.reduce(0) { $0 + Int($1) } % colors.count
+        return colors[index]
             .overlay {
-                Image(systemName: "music.note.list").font(.system(size: 32, weight: .medium)).foregroundStyle(.white)
+                VStack(spacing: 0) {
+                    Color.white.opacity(0.68)
+                    Color.punch
+                    Color.grape
+                }
+                .scaleEffect(x: 1.6, y: 0.38)
+                .rotationEffect(.degrees(-25))
             }
+            .overlay { RecordArt(color: colors[(index + 2) % colors.count]).scaleEffect(0.77) }
     }
 }

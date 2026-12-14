@@ -3,25 +3,32 @@ import SwiftUI
 
 struct ConnectionGuide: View {
     var body: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 23) {
             VStack(spacing: 8) {
-                Text("Connect your MP3 player").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Equalizer().padding(.bottom, 4)
+                Text("Connect your MP3 player")
+                    .font(.system(size: 32, weight: .heavy, design: .rounded))
+                    .accessibilityAddTraits(.isHeader)
                 Text("Plug it into your Mac with a USB-C data cable, then wake the screen.")
                     .font(.title3).foregroundStyle(.secondary)
             }
             HStack(alignment: .top, spacing: 32) {
-                step("play", "1. Tap Add", "It’s in the bottom row.", target: CGRect(x: 146, y: 273, width: 44, height: 45))
-                step("add", "2. Tap USB drive", "Choose the Mac or PC option.", target: CGRect(x: 6, y: 106, width: 228, height: 70))
-                step("usb", "3. Stay on this screen", "Your library opens automatically.")
+                step("play", 1, .grape, "Tap Add", "It’s in the bottom row.", target: CGRect(x: 146, y: 273, width: 44, height: 45))
+                step("add", 2, .punch, "Tap USB drive", "Choose the Mac or PC option.", target: CGRect(x: 6, y: 106, width: 228, height: 70))
+                step("usb", 3, .lagoon, "Stay on this screen", "Your library opens automatically.")
             }
             Text("If your Mac asks to access the player, click Allow.")
                 .foregroundStyle(.secondary)
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            LinearGradient(colors: [Color.grape.opacity(0.16), Color.punch.opacity(0.055), Color.mango.opacity(0.10)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+        )
     }
 
-    private func step(_ file: String, _ title: String, _ hint: String, target: CGRect? = nil) -> some View {
+    private func step(_ file: String, _ number: Int, _ color: Color, _ title: String, _ hint: String, target: CGRect? = nil) -> some View {
         VStack(spacing: 8) {
             if let image = NSImage(contentsOf: Artwork.folder.appendingPathComponent("Connect/\(file).png")) {
                 Image(nsImage: image)
@@ -36,11 +43,19 @@ struct ConnectionGuide: View {
                                 .offset(x: target.minX * 0.85, y: target.minY * 0.85)
                         }
                     }
-                    .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                    .shadow(color: color.opacity(0.24), radius: 12, y: 6)
                     .accessibilityHidden(true)
                     .padding(.bottom, 10)
             }
-            Text(title).font(.title3.bold())
+            HStack(spacing: 8) {
+                Text("\(number)")
+                    .font(.system(.body, design: .rounded).weight(.heavy))
+                    .foregroundStyle(Color.midnight)
+                    .frame(width: 24, height: 24)
+                    .background(color.opacity(0.48), in: Circle())
+                    .background(.white, in: Circle())
+                Text(title).font(.system(.title3, design: .rounded).weight(.bold))
+            }
             Text(hint).foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.center)

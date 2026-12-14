@@ -67,14 +67,14 @@ struct PlaylistsPage: View {
                 .foregroundStyle(.secondary)
                 Spacer()
                 Button(action: newPlaylist) { Label("New Playlist", systemImage: "plus") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PrimaryAction())
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(!model.canEdit || full)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if !lists.isEmpty {
-                        Text("On your player").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text("On your player").font(.system(.title2, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
                             ForEach(lists) { list in
                                 Button {
@@ -90,9 +90,9 @@ struct PlaylistsPage: View {
                         }
                     }
                     if !presets.isEmpty {
-                        if !lists.isEmpty { Divider().padding(.vertical, 4) }
+                        if !lists.isEmpty { Divider() }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Artist playlists").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            Text("Artist playlists").font(.system(.title2, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
                             Text("Add all of one artist’s songs as an editable playlist.").foregroundStyle(.secondary)
                         }
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
@@ -130,12 +130,16 @@ struct PlaylistsPage: View {
     private func tile(_ name: String, count: Int, file: URL? = nil, add: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             PlaylistArtwork(name: name, custom: file)
-            Text(name).font(.headline).lineLimit(1)
+                .shadow(color: .midnight.opacity(0.12), radius: 4, y: 3)
+            Text(name).font(.system(.headline, design: .rounded).weight(.bold)).lineLimit(1)
             HStack {
                 Text(songCount(count)).foregroundStyle(.secondary)
                 Spacer()
                 if add {
-                    Label("Add", systemImage: "plus").foregroundStyle(Color.accentColor).fontWeight(.semibold)
+                    Label("Add", systemImage: "plus")
+                        .font(.system(.caption, design: .rounded).weight(.bold))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color.grape.opacity(0.15), in: Capsule())
                 }
             }
             .font(.callout)
@@ -160,7 +164,7 @@ struct PlaylistsPage: View {
             .accessibilityLabel("Choose cover for \(list.name)")
             .help("Choose an image to use on this Mac")
             VStack(alignment: .leading, spacing: 6) {
-                Text(list.name).font(.title2.bold()).lineLimit(1)
+                Text(list.name).font(.system(.title2, design: .rounded).weight(.bold)).lineLimit(1)
                 HStack {
                     Button(hasCover ? "Change Cover…" : "Choose Cover…") { chooseCover(list) }
                     if hasCover {
@@ -265,7 +269,7 @@ struct PlaylistsPage: View {
         Text(label)
             .font(.caption)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color.grape.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func importIntoPlaylist(_ urls: [URL], list: Playlist) -> Bool {

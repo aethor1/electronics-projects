@@ -48,11 +48,12 @@ struct ContentView: View {
                 HStack(spacing: 0) {
                     sidebar
                     Divider()
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(page.rawValue).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageHeading(page: page)
                         currentPage
+                            .padding(.horizontal, 26)
+                            .padding(.vertical, 16)
                     }
-                    .padding(24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
@@ -64,6 +65,7 @@ struct ContentView: View {
                     .padding(.vertical, 10)
             }
         }
+        .tint(Color.grape)
         .onAppear { model.refreshConnection() }
         .onReceive(timer) { _ in model.refreshConnection() }
         .onChange(of: model.card) { card in
@@ -74,17 +76,37 @@ struct ContentView: View {
         }
     }
 
+    private func navigationRow(_ item: Page) -> some View {
+        Label {
+            Text(item.rawValue).font(.system(.body, design: .rounded).weight(item == page ? .bold : .medium))
+        } icon: {
+            Image(systemName: item.icon)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(item.color, in: RoundedRectangle(cornerRadius: 7))
+        }
+        .padding(.vertical, 5)
+        .tag(item)
+    }
+
     private var sidebar: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Equalizer()
+                Text("MP3 Player").font(.system(size: 18, weight: .heavy, design: .rounded))
+            }
+            .padding(.top, 23)
+            .padding(.bottom, 9)
             List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
                 Section("Library") {
                     ForEach([Page.playlists, .songs, .flashcards]) { item in
-                        Label(item.rawValue, systemImage: item.icon).tag(item)
+                        navigationRow(item)
                     }
                 }
                 Section("Device") {
                     ForEach([Page.player, .updates]) { item in
-                        Label(item.rawValue, systemImage: item.icon).tag(item)
+                        navigationRow(item)
                     }
                 }
             }
@@ -92,8 +114,10 @@ struct ContentView: View {
             .padding(.top, 10)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
-                Label("Connected", systemImage: "externaldrive.fill")
-                    .font(.headline)
+                HStack(spacing: 7) {
+                    Circle().fill(Color.lagoon).frame(width: 9, height: 9)
+                    Text("Connected").font(.headline)
+                }
                 if let data = model.data {
                     Text("\(data.songs.count) of \(data.info.maxSongs) songs")
                         .font(.callout).foregroundStyle(.secondary)
@@ -223,8 +247,8 @@ struct SongsPage: View {
                 TextField("Search songs or artists", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Search songs or artists")
-                Button("Import MP3s…", action: pickFiles)
-                    .buttonStyle(.borderedProminent)
+                Button(action: pickFiles) { Label("Import MP3s…", systemImage: "plus") }
+                    .buttonStyle(PrimaryAction())
                     .keyboardShortcut("o", modifiers: .command)
                     .disabled(!model.canEdit)
             }
@@ -248,6 +272,7 @@ struct SongsPage: View {
                     }
                 }
                 .listStyle(.inset)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             if !grouped.isEmpty {
                 Text("You can also drag MP3 files here from Finder.")
