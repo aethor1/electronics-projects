@@ -39,7 +39,7 @@ mkdir "$work/disk"
 ditto "$app" "$work/disk/MP3 Player.app"
 ln -s /Applications "$work/disk/Applications"
 for attempt in 1 2 3 4 5; do
-    if hdiutil create -volname "Install MP3 Player" -srcfolder "$work/disk" -fs HFS+ -format UDZO -ov "build/MP3-Player.dmg"; then
+    if hdiutil create -volname "Install MP3 Player" -srcfolder "$work/disk" -fs APFS -format UDZO -ov "build/MP3-Player.dmg"; then
         break
     fi
     if [[ "$attempt" == 5 ]]; then exit 1; fi
