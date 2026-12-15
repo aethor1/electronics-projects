@@ -63,6 +63,7 @@ jobs:
         run: |
           python3 ci-annotate.py swift test
           python3 ci-annotate.py bash build-app.sh "$MP3_VERSION"
+          python3 ci-annotate.py bash check-dmg.sh
       - name: Assemble release files
         env:
           MP3_VERSION: ${{ steps.version.outputs.version }}
