@@ -59,13 +59,7 @@ jobs:
             exit 1
           fi
       - name: Check the DMG
-        run: |
-          disk="$(mktemp -d)"
-          hdiutil attach build/MP3-Player.dmg -nobrowse -readonly -mountpoint "$disk"
-          test "$(readlink "$disk/Applications")" = /Applications
-          codesign --verify --strict "$disk/MP3 Player.app"
-          diff -r "$disk/MP3 Player.app" "build/unzipped/MP3 Player.app"
-          hdiutil detach "$disk" || hdiutil detach -force "$disk"
+        run: python3 ci-annotate.py bash check-dmg.sh
       - name: Upload app and page previews
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
