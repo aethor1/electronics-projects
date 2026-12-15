@@ -8,7 +8,10 @@ namespace {
 
 using namespace school::cards;
 
-enum class View : uint8_t { List, DeckPage, Card, RoundDone };
+enum class View : uint8_t { List, DeckPage, Card, RoundDone, Edit };
+enum class EditStep : uint8_t { Name, Front, Back };
+enum class KeyMode : uint8_t { Lower, Upper, Symbols };
+enum class SaveCardResult : uint8_t { Ok, BlankFront, ReadFailed, TooBig, WriteFailed };
 
 constexpr int kCardX = 10;
 constexpr int kCardY = 28;
@@ -17,7 +20,48 @@ constexpr int kCardH = 206;
 constexpr int kCardPad = 12;
 constexpr int kTextW = kCardW - kCardPad * 2;
 constexpr int kTextH = kCardH - kCardPad * 2;
+constexpr int kEditorKeypadHeight = 160;
 constexpr size_t kDecksPerPage = 12;
+constexpr const char *kNameAcceptedChars =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_'()&";
+
+const char *const kLowerCardKeys[] = {
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n",
+    LV_SYMBOL_UP, "z", "x", "c", "v", "b", "n", "m", LV_SYMBOL_BACKSPACE, "\n",
+    "123", ",", "space", ".", LV_SYMBOL_NEW_LINE, ""};
+
+const char *const kUpperCardKeys[] = {
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n",
+    LV_SYMBOL_UP, "Z", "X", "C", "V", "B", "N", "M", LV_SYMBOL_BACKSPACE, "\n",
+    "123", ",", "space", ".", LV_SYMBOL_NEW_LINE, ""};
+
+const char *const kSymCardKeys[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "-", "/", ":", ";", "(", ")", "&", "@", "\"", "\n",
+    "+", "=", "?", "!", "'", "×", "÷", "_", "\n",
+    "√", "π", "θ", "²", "³", "°", LV_SYMBOL_BACKSPACE, "\n",
+    "abc", ",", "space", ".", LV_SYMBOL_NEW_LINE, ""};
+
+const char *const kLowerNameKeys[] = {
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n",
+    LV_SYMBOL_UP, "z", "x", "c", "v", "b", "n", "m", LV_SYMBOL_BACKSPACE, "\n",
+    "123", "-", "space", "_", ""};
+
+const char *const kUpperNameKeys[] = {
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n",
+    LV_SYMBOL_UP, "Z", "X", "C", "V", "B", "N", "M", LV_SYMBOL_BACKSPACE, "\n",
+    "123", "-", "space", "_", ""};
+
+const char *const kSymNameKeys[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "-", "_", "'", "(", ")", "&", LV_SYMBOL_BACKSPACE, "\n",
+    "abc", "space", ""};
+
+const char *const kShiftPrimary[] = {LV_SYMBOL_UP, ""};
 
 lv_obj_t *root = nullptr;
 school::Screen screen;
@@ -34,6 +78,12 @@ bool shuffleOn = false;
 bool showBackFirst = false;
 bool confirmReset = false;
 
+EditStep editStep = EditStep::Name;
+KeyMode keyMode = KeyMode::Upper;
+std::string draftName;
+std::string draftFront;
+std::string draftBack;
+
 lv_obj_t *posLabel = nullptr;
 lv_obj_t *tagBox = nullptr;
 lv_obj_t *tagLabel = nullptr;
@@ -42,6 +92,9 @@ lv_obj_t *cardLabel = nullptr;
 lv_obj_t *hintLabel = nullptr;
 lv_obj_t *againBtn = nullptr;
 lv_obj_t *gotItBtn = nullptr;
+lv_obj_t *editArea = nullptr;
+lv_obj_t *editMsg = nullptr;
+school::Keypad keypad;
 
 games::Swipe cardSwipe{false};
 lv_point_t cardPressPt{0, 0};
@@ -63,9 +116,18 @@ void forgetCardWidgets() {
     hintLabel = nullptr;
     againBtn = nullptr;
     gotItBtn = nullptr;
+    editArea = nullptr;
+    editMsg = nullptr;
+    keypad.forget();
     cardSwipe.cancel();
     cardMoved = false;
     cardSwiped = false;
+}
+
+void clearDrafts() {
+    draftName.clear();
+    draftFront.clear();
+    draftBack.clear();
 }
 
 std::string cardsSummaryText(size_t total, size_t known) {
@@ -113,9 +175,11 @@ void openDeckList();
 void openDeckPage();
 void openCardScreen();
 void openRoundDone();
+void openEditScreen();
 
 void loadDeckAt(int index) {
     if (index < 0 || size_t(index) >= decks.size()) return;
+    if (decks[size_t(index)].name != currentDeckName) clearDrafts();
     currentDeckIndex = index;
     currentDeckName = decks[size_t(index)].name;
     std::string raw;
@@ -131,6 +195,19 @@ void loadDeckAt(int index) {
     syncCurrentSummary();
     confirmReset = false;
     openDeckPage();
+}
+
+void onNewDeck(lv_event_t *) {
+    if (decks.size() >= kMaxDecks) return;
+    clearDrafts();
+    editStep = EditStep::Name;
+    openEditScreen();
+}
+
+void onAddCard(lv_event_t *) {
+    if (deck.count() >= kMaxCards) return;
+    editStep = EditStep::Front;
+    openEditScreen();
 }
 
 void onListItemChosen(int localIndex) {
@@ -159,25 +236,27 @@ void openDeckList() {
     setTitle("Flashcards");
     if (decks.empty()) {
         lv_obj_t *page = screen.open(root, false);
-        lv_obj_t *box = school::panel(page, 14, 72, school::kWidth - 28, 124, ui::theme.panel, 12);
+        lv_obj_t *box = school::panel(page, 14, 54, school::kWidth - 28, 98, ui::theme.panel, 12);
         lv_obj_set_style_border_width(box, 1, 0);
         lv_obj_set_style_border_color(box, hex(ui::theme.line), 0);
-        lv_obj_t *msg = school::text(box, 14, 24, school::kWidth - 56,
-                                     "No decks yet. Make one in the Mac app, then plug in the player.",
+        lv_obj_t *msg = school::text(box, 14, 20, school::kWidth - 56,
+                                     "No decks yet. Make one here or in the Mac app.",
                                      &school_font_14, school::Ink::Muted, LV_TEXT_ALIGN_CENTER);
         lv_obj_center(msg);
+        school::button(page, 14, 166, school::kWidth - 28, 40, "New deck", onNewDeck, nullptr, true);
         return;
     }
 
     if (decks.size() <= kDecksPerPage) {
         listPage = 0;
         lv_obj_t *page = screen.open(root, true);
+        school::button(page, 8, 8, school::kWidth - 16, 36, "New deck", onNewDeck, nullptr, false);
         std::vector<school::MenuItem> items;
         items.reserve(decks.size());
         for (const auto &d : decks) {
             items.push_back({d.name, cardsSummaryText(d.total, d.known)});
         }
-        school::menu(page, 8, items, loadDeckAt);
+        school::menu(page, 52, items, loadDeckAt);
         return;
     }
 
@@ -195,12 +274,21 @@ void openDeckList() {
     lv_obj_set_style_bg_color(listArea, hex(ui::theme.hi), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(listArea, LV_OPA_60, LV_PART_SCROLLBAR);
 
+    int menuY = 52;
+    if (decks.size() >= kMaxDecks) {
+        school::text(listArea, 10, 12, school::kWidth - 20, "60 decks is the limit.",
+                     &school_font_12, school::Ink::Muted, LV_TEXT_ALIGN_CENTER);
+        menuY = 34;
+    } else {
+        school::button(listArea, 8, 8, school::kWidth - 16, 36, "New deck", onNewDeck, nullptr, false);
+    }
+
     std::vector<school::MenuItem> items;
     items.reserve(end - start);
     for (size_t i = start; i < end; ++i) {
         items.push_back({decks[i].name, cardsSummaryText(decks[i].total, decks[i].known)});
     }
-    school::menu(listArea, 8, items, onListItemChosen);
+    school::menu(listArea, menuY, items, onListItemChosen);
 
     school::panel(page, 0, school::kHeight - 44, school::kWidth, 1, ui::theme.line);
     if (listPage > 0) {
@@ -294,8 +382,9 @@ void openDeckPage() {
     }
 
     if (total == 0) {
-        school::text(page, 16, 104, 208, "This deck has no cards.", &school_font_14, school::Ink::Muted,
+        school::text(page, 16, 94, 208, "This deck has no cards.", &school_font_14, school::Ink::Muted,
                      LV_TEXT_ALIGN_CENTER);
+        school::button(page, 10, 134, 220, 40, "Add card", onAddCard, nullptr, true);
         return;
     }
 
@@ -314,15 +403,24 @@ void openDeckPage() {
     }
 
     if (hasUnknown) {
-        school::button(page, 10, 62, 220, 38, "Study", onStartStudy, nullptr, true);
+        school::button(page, 10, 62, 106, 38, "Study", onStartStudy, nullptr, true);
     } else {
-        lv_obj_t *disabled = school::panel(page, 10, 62, 220, 38, ui::theme.panel, 10);
-        lv_obj_t *lbl = school::text(disabled, 0, 0, 210, "Study (all known)", &school_font_14, school::Ink::Muted,
+        lv_obj_t *disabled = school::panel(page, 10, 62, 106, 38, ui::theme.panel, 10);
+        lv_obj_t *lbl = school::text(disabled, 0, 0, 100, "All known", &school_font_14, school::Ink::Muted,
                                      LV_TEXT_ALIGN_CENTER);
         lv_obj_center(lbl);
     }
 
-    school::button(page, 10, 106, 220, 38, "Study all", onStartStudyAll, nullptr, !hasUnknown);
+    school::button(page, 124, 62, 106, 38, "Study all", onStartStudyAll, nullptr, !hasUnknown);
+
+    if (total < kMaxCards) {
+        school::button(page, 10, 106, 220, 38, "Add card", onAddCard, nullptr, false);
+    } else {
+        lv_obj_t *disabled = school::panel(page, 10, 106, 220, 38, ui::theme.panel, 10);
+        lv_obj_t *lbl = school::text(disabled, 0, 0, 210, "500 cards is the limit", &school_font_14, school::Ink::Muted,
+                                     LV_TEXT_ALIGN_CENTER);
+        lv_obj_center(lbl);
+    }
     toggleRow(page, 152, "Shuffle", shuffleOn, onToggleShuffle);
     toggleRow(page, 194, "Show back first", showBackFirst, onToggleBackFirst);
 
@@ -546,21 +644,246 @@ void openRoundDone() {
     }
 }
 
+SaveCardResult saveCardToDisk(const std::string &front, const std::string &back) {
+    if (currentDeckName.empty()) return SaveCardResult::ReadFailed;
+    if (isBlankSide(front)) return SaveCardResult::BlankFront;
+    std::string raw;
+    if (!games::host.readFile || !games::host.readFile(deckPath(currentDeckName).c_str(), raw, kMaxDeckBytes)) {
+        return SaveCardResult::ReadFailed;
+    }
+    if (!appendCard(raw, front, back)) return SaveCardResult::TooBig;
+    if (!games::host.writeFile || !games::host.writeFile(deckPath(currentDeckName).c_str(), raw)) {
+        return SaveCardResult::WriteFailed;
+    }
+    return SaveCardResult::Ok;
+}
+
+const char *editHintText() {
+    if (editStep == EditStep::Name) return "Letters, numbers, spaces";
+    if (editStep == EditStep::Front) return "Question or prompt";
+    return "Optional, can be blank";
+}
+
+void setEditMessage(const char *msg, bool error) {
+    if (!editMsg) return;
+    school::setText(editMsg, msg);
+    lv_obj_set_style_text_color(editMsg, school::color(error ? school::Ink::Danger : school::Ink::Muted), 0);
+}
+
+const char *const *currentKeypadMap() {
+    const bool isName = editStep == EditStep::Name;
+    if (keyMode == KeyMode::Upper) return isName ? kUpperNameKeys : kUpperCardKeys;
+    if (keyMode == KeyMode::Symbols) return isName ? kSymNameKeys : kSymCardKeys;
+    return isName ? kLowerNameKeys : kLowerCardKeys;
+}
+
+void applyKeypadMode() {
+    keypad.change(currentKeypadMap(), keyMode == KeyMode::Upper ? kShiftPrimary : nullptr);
+}
+
+void onEditKey(const char *key) {
+    if (!editArea || !key) return;
+    setEditMessage(editHintText(), false);
+    if (!strcmp(key, LV_SYMBOL_UP)) {
+        keyMode = (keyMode == KeyMode::Upper) ? KeyMode::Lower : KeyMode::Upper;
+        applyKeypadMode();
+        return;
+    }
+    if (!strcmp(key, "123")) {
+        keyMode = KeyMode::Symbols;
+        applyKeypadMode();
+        return;
+    }
+    if (!strcmp(key, "abc")) {
+        keyMode = KeyMode::Lower;
+        applyKeypadMode();
+        return;
+    }
+    if (!strcmp(key, LV_SYMBOL_BACKSPACE)) {
+        lv_textarea_del_char(editArea);
+        return;
+    }
+    const bool isNewline = !strcmp(key, LV_SYMBOL_NEW_LINE);
+    if (isNewline && editStep == EditStep::Name) return;
+    const char *insert = !strcmp(key, "space") ? " " : isNewline ? "\n" : key;
+    if (editStep != EditStep::Name) {
+        const char *cur = lv_textarea_get_text(editArea);
+        if (strlen(cur) + strlen(insert) > kMaxSideBytes) {
+            setEditMessage("This side is full.", true);
+            return;
+        }
+    }
+    lv_textarea_add_text(editArea, insert);
+    if (keyMode == KeyMode::Upper && key[0] >= 'A' && key[0] <= 'Z' && key[1] == '\0') {
+        keyMode = KeyMode::Lower;
+        applyKeypadMode();
+    }
+}
+
+void onEditPrimary(lv_event_t *) {
+    if (!editArea) return;
+    if (editStep == EditStep::Name) {
+        const std::string name = cleanDeckName(lv_textarea_get_text(editArea));
+        if (name.empty()) {
+            setEditMessage("Enter a deck name.", true);
+            return;
+        }
+        if (name.size() > kMaxDeckNameBytes) {
+            setEditMessage("Name is too long.", true);
+            return;
+        }
+        if (games::host.listFiles && deckNameTaken(games::host.listFiles(kDecksDir), name)) {
+            setEditMessage("That name is taken.", true);
+            return;
+        }
+        if (!games::host.writeFile || !games::host.writeFile(deckPath(name).c_str(), std::string())) {
+            setEditMessage("Could not save. Try again.", true);
+            return;
+        }
+        scanDecks();
+        int found = -1;
+        for (size_t i = 0; i < decks.size(); ++i) {
+            if (decks[i].name == name) {
+                found = int(i);
+                break;
+            }
+        }
+        clearDrafts();
+        if (found >= 0) {
+            listPage = size_t(found) / kDecksPerPage;
+            loadDeckAt(found);
+        } else {
+            openDeckList();
+        }
+        return;
+    }
+    if (editStep == EditStep::Front) {
+        draftFront = lv_textarea_get_text(editArea);
+        if (isBlankSide(draftFront)) {
+            setEditMessage("Front cannot be blank.", true);
+            return;
+        }
+        editStep = EditStep::Back;
+        openEditScreen();
+        return;
+    }
+    draftBack = lv_textarea_get_text(editArea);
+    const SaveCardResult res = saveCardToDisk(draftFront, draftBack);
+    if (res == SaveCardResult::ReadFailed) {
+        setEditMessage("Could not save", true);
+        return;
+    }
+    if (res == SaveCardResult::WriteFailed) {
+        setEditMessage("Could not save. Try again.", true);
+        return;
+    }
+    if (res == SaveCardResult::TooBig) {
+        setEditMessage("Deck is full.", true);
+        return;
+    }
+    if (res == SaveCardResult::BlankFront) {
+        setEditMessage("Front cannot be blank.", true);
+        return;
+    }
+    clearDrafts();
+    saveProgressIfDirty();
+    if (currentDeckIndex >= 0 && size_t(currentDeckIndex) < decks.size()) {
+        loadDeckAt(currentDeckIndex);
+    } else {
+        openDeckList();
+    }
+}
+
+void openEditScreen() {
+    forgetCardWidgets();
+    view = View::Edit;
+    const char *title = editStep == EditStep::Name ? "New deck" : editStep == EditStep::Front ? "Front" : "Back (optional)";
+    const char *action = editStep == EditStep::Name ? "Create" : editStep == EditStep::Front ? "Next" : "Save";
+    const std::string &initial =
+        editStep == EditStep::Name ? draftName : editStep == EditStep::Front ? draftFront : draftBack;
+    setTitle(title);
+
+    lv_obj_t *page = screen.open(root, false);
+    editArea = lv_textarea_create(page);
+    lv_obj_remove_style_all(editArea);
+    lv_obj_set_pos(editArea, 8, 8);
+    lv_obj_set_size(editArea, school::kWidth - 16, 84);
+    lv_obj_set_style_bg_color(editArea, hex(ui::theme.panel), 0);
+    lv_obj_set_style_bg_opa(editArea, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(editArea, hex(ui::theme.accent), 0);
+    lv_obj_set_style_border_width(editArea, 1, 0);
+    lv_obj_set_style_border_opa(editArea, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(editArea, 10, 0);
+    lv_obj_set_style_pad_all(editArea, 8, 0);
+    lv_obj_set_style_text_font(editArea, &school_font_16, 0);
+    lv_obj_set_style_text_color(editArea, school::color(school::Ink::Normal), 0);
+    lv_obj_set_style_clip_corner(editArea, true, 0);
+    lv_obj_set_style_border_color(editArea, hex(ui::theme.hi), LV_PART_CURSOR);
+    lv_obj_set_style_border_width(editArea, 2, LV_PART_CURSOR);
+    lv_obj_set_style_border_side(editArea, LV_BORDER_SIDE_LEFT, LV_PART_CURSOR);
+    lv_obj_set_style_border_opa(editArea, LV_OPA_COVER, LV_PART_CURSOR);
+    lv_obj_set_style_anim_time(editArea, 0, LV_PART_CURSOR);
+    lv_obj_set_scrollbar_mode(editArea, LV_SCROLLBAR_MODE_ACTIVE);
+    lv_obj_set_style_width(editArea, 4, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(editArea, hex(ui::theme.hi), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(editArea, LV_OPA_60, LV_PART_SCROLLBAR);
+    lv_obj_clear_flag(editArea, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_clear_flag(editArea, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_clear_flag(editArea, LV_OBJ_FLAG_SCROLL_MOMENTUM);
+    lv_obj_clear_flag(editArea, LV_OBJ_FLAG_SCROLL_CHAIN);
+    lv_obj_add_flag(editArea, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_textarea_set_cursor_click_pos(editArea, true);
+
+    if (editStep == EditStep::Name) {
+        lv_textarea_set_one_line(editArea, true);
+        lv_obj_set_size(editArea, school::kWidth - 16, 84);
+        lv_obj_set_scroll_dir(editArea, LV_DIR_HOR);
+        lv_textarea_set_accepted_chars(editArea, kNameAcceptedChars);
+        lv_textarea_set_max_length(editArea, kMaxDeckNameBytes);
+    } else {
+        lv_textarea_set_one_line(editArea, false);
+        lv_obj_set_scroll_dir(editArea, LV_DIR_VER);
+        lv_textarea_set_max_length(editArea, 0);
+    }
+    lv_textarea_set_text(editArea, initial.c_str());
+    lv_textarea_set_cursor_pos(editArea, LV_TEXTAREA_CURSOR_LAST);
+    lv_event_send(editArea, LV_EVENT_FOCUSED, nullptr);
+
+    editMsg = school::text(page, 10, 98, 138, editHintText(), &school_font_12, school::Ink::Muted);
+    school::button(page, 152, 96, 80, 32, action, onEditPrimary, nullptr, true);
+
+    keyMode = initial.empty() ? KeyMode::Upper : KeyMode::Lower;
+    keypad.open(page, currentKeypadMap(), onEditKey, keyMode == KeyMode::Upper ? kShiftPrimary : nullptr,
+                kEditorKeypadHeight);
+}
+
 void open(lv_obj_t *parent) {
     root = parent;
     screen.forget();
     forgetCardWidgets();
+    clearDrafts();
     deck.clear();
     round.clear();
     listPage = 0;
     currentDeckIndex = -1;
     currentDeckName.clear();
     confirmReset = false;
+    editStep = EditStep::Name;
+    keyMode = KeyMode::Upper;
     scanDecks();
     openDeckList();
 }
 
 void close() {
+    if (view == View::Edit && (editStep == EditStep::Front || editStep == EditStep::Back)) {
+        if (editArea) {
+            if (editStep == EditStep::Front) draftFront = lv_textarea_get_text(editArea);
+            else draftBack = lv_textarea_get_text(editArea);
+        }
+        if (!isBlankSide(draftFront)) {
+            saveCardToDisk(draftFront, draftBack);
+        }
+    }
     saveProgressIfDirty();
     screen.forget();
     forgetCardWidgets();
@@ -569,14 +892,36 @@ void close() {
     round.clear();
     decks.clear();
     decks.shrink_to_fit();
+    clearDrafts();
+    draftName.shrink_to_fit();
+    draftFront.shrink_to_fit();
+    draftBack.shrink_to_fit();
     listPage = 0;
     currentDeckIndex = -1;
     currentDeckName.clear();
     confirmReset = false;
+    editStep = EditStep::Name;
+    keyMode = KeyMode::Upper;
     view = View::List;
 }
 
 bool back() {
+    if (view == View::Edit) {
+        if (editStep == EditStep::Back) {
+            if (editArea) draftBack = lv_textarea_get_text(editArea);
+            editStep = EditStep::Front;
+            openEditScreen();
+            return true;
+        }
+        if (editStep == EditStep::Front) {
+            if (editArea) draftFront = lv_textarea_get_text(editArea);
+            openDeckPage();
+            return true;
+        }
+        draftName.clear();
+        openDeckList();
+        return true;
+    }
     if (view == View::Card || view == View::RoundDone) {
         openDeckPage();
         return true;
@@ -588,6 +933,7 @@ bool back() {
             return true;
         }
         saveProgressIfDirty();
+        clearDrafts();
         deck.clear();
         round.clear();
         currentDeckIndex = -1;

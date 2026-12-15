@@ -313,6 +313,103 @@ void testResetProgressDirty() {
     CHECK(d.knownCount() == 0);
 }
 
+void testEscapeAndAppend() {
+    CHECK(kMaxDecks == 60);
+    CHECK(kMaxSideBytes == 400);
+    CHECK(kMaxDeckNameBytes == 40);
+
+    CHECK(escapeSide("a\\b") == "a\\\\b");
+    CHECK(escapeSide("line1\nline2") == "line1\\nline2");
+    CHECK(escapeSide("\\n") == "\\\\n");
+    CHECK(escapeSide("col1\tcol2\r\nend") == "col1 col2\\nend");
+
+    std::string raw;
+    const std::string trickyFront = "path\\to\\file\nliteral \\n \"quoted\" 'single' θ = 5√3 π² Señor";
+    const std::string trickyBack = "line A\nline B\\end \\n 2³ × 3 ÷ 90°";
+    CHECK(appendCard(raw, trickyFront, trickyBack));
+    Deck d;
+    CHECK(d.loadFromString(raw));
+    CHECK(d.count() == 1);
+    CHECK(trickyFront == d.front(0));
+    CHECK(trickyBack == d.back(0));
+
+    std::string noLf = "Q1\tA1";
+    CHECK(appendCard(noLf, "Q2", "A2"));
+    CHECK(noLf == "Q1\tA1\nQ2\tA2\n");
+    CHECK(d.loadFromString(noLf));
+    CHECK(d.count() == 2);
+    CHECK(strcmp(d.front(0), "Q1") == 0 && strcmp(d.back(0), "A1") == 0);
+    CHECK(strcmp(d.front(1), "Q2") == 0 && strcmp(d.back(1), "A2") == 0);
+
+    std::string crlf = "C1\tB1\r\n";
+    CHECK(appendCard(crlf, "C2", "B2"));
+    CHECK(d.loadFromString(crlf));
+    CHECK(d.count() == 2);
+    CHECK(strcmp(d.front(0), "C1") == 0 && strcmp(d.back(0), "B1") == 0);
+    CHECK(strcmp(d.front(1), "C2") == 0 && strcmp(d.back(1), "B2") == 0);
+
+    std::string bomOnly = "\xEF\xBB\xBF";
+    CHECK(appendCard(bomOnly, "First", "Card"));
+    CHECK(d.loadFromString(bomOnly));
+    CHECK(d.count() == 1);
+    CHECK(strcmp(d.front(0), "First") == 0 && strcmp(d.back(0), "Card") == 0);
+
+    std::string emptyRaw;
+    CHECK(appendCard(emptyRaw, "Note only", ""));
+    CHECK(emptyRaw == "Note only\t\n");
+    CHECK(d.loadFromString(emptyRaw));
+    CHECK(d.count() == 1);
+    CHECK(strcmp(d.front(0), "Note only") == 0 && strcmp(d.back(0), "") == 0);
+
+    std::string unchanged = "Keep\tMe\n";
+    CHECK(!appendCard(unchanged, "", "Back"));
+    CHECK(!appendCard(unchanged, "   \t\r\n ", "Back"));
+    CHECK(unchanged == "Keep\tMe\n");
+
+    std::string exact = "A\tB\n";
+    const size_t rem = kMaxDeckBytes - exact.size();
+    std::string fitFront(rem - 2, 'f');
+    CHECK(appendCard(exact, fitFront, ""));
+    CHECK(exact.size() == kMaxDeckBytes);
+    const std::string savedExact = exact;
+    CHECK(!appendCard(exact, "x", ""));
+    CHECK(exact == savedExact);
+
+    std::string nearLimit(kMaxDeckBytes - 3, 'a');
+    nearLimit.back() = '\n';
+    const std::string nearCopy = nearLimit;
+    CHECK(!appendCard(nearLimit, "ab", ""));
+    CHECK(nearLimit == nearCopy);
+
+    std::string deckRaw = "Q1\tA1\nQ2\tA2\n";
+    CHECK(d.loadFromString(deckRaw));
+    d.known[0] = 1;
+    const std::string prog = d.serializeProgress();
+    CHECK(appendCard(deckRaw, "Q3", "A3"));
+    CHECK(d.loadFromString(deckRaw));
+    d.applyProgress(prog);
+    CHECK(d.count() == 3);
+    CHECK(d.isKnown(0));
+    CHECK(!d.isKnown(1));
+    CHECK(!d.isKnown(2));
+    CHECK(strcmp(d.front(2), "Q3") == 0 && strcmp(d.back(2), "A3") == 0);
+}
+
+void testDeckNames() {
+    CHECK(cleanDeckName("  Geometry  ") == "Geometry");
+    CHECK(cleanDeckName("   ") == "");
+    CHECK(cleanDeckName("Algebra 2") == "Algebra 2");
+
+    const std::vector<std::string> files = {"Geometry.txt", "GEOMETRY2.TXT", "notes.md", "Bio.txt"};
+    CHECK(deckNameTaken(files, "geometry"));
+    CHECK(deckNameTaken(files, "GEOMETRY"));
+    CHECK(deckNameTaken(files, "Geometry"));
+    CHECK(deckNameTaken(files, "geometry2"));
+    CHECK(deckNameTaken(files, "bio"));
+    CHECK(!deckNameTaken(files, "notes"));
+    CHECK(!deckNameTaken(files, "Physics"));
+}
+
 }
 
 int main() {
@@ -323,6 +420,8 @@ int main() {
     testRoundOrderAndGrading();
     testAgainSpacingSizes();
     testResetProgressDirty();
+    testEscapeAndAppend();
+    testDeckNames();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

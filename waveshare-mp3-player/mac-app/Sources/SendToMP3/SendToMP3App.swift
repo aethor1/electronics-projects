@@ -103,6 +103,7 @@ private enum PageSnapshots {
             try png.write(to: output.appendingPathComponent(slug + ".png"))
         }
         try capture(PlayerModel(previewDisconnected: true), .playlists, "connect")
+        try capture(PlayerModel(previewDisconnected: true), .youtube, "youtube-no-player")
         for page in Page.allCases {
             try capture(model, page, page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))
         }
@@ -121,6 +122,7 @@ private enum PageSnapshots {
         app.appearance = NSAppearance(named: .darkAqua)
         model.selectedPlaylist = nil
         try capture(PlayerModel(previewDisconnected: true), .playlists, "connect-dark")
+        try capture(PlayerModel(previewDisconnected: true), .youtube, "youtube-no-player-dark")
         for page in Page.allCases {
             try capture(model, page, page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-") + "-dark")
         }

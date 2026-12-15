@@ -1074,6 +1074,12 @@ void setup() {
         if(dir && dir.isDirectory())
             for(File file=dir.openNextFile();file && names.size()<player::kMaxAppFiles;file=dir.openNextFile())
                 if(!file.isDirectory()) names.push_back(file.name());
+        dir.close();
+        for(std::string &name : names) {
+            if(name.size()<=5 || name.compare(name.size()-5,5,".part")) continue;
+            const std::string draft=std::string(folder)+"/"+name, target=draft.substr(0,draft.size()-5);
+            if(!SD_MMC.exists(target.c_str()) && SD_MMC.rename(draft.c_str(),target.c_str())) name.resize(name.size()-5);
+        }
         return names;
     };
     games::host.readFile=[](const char *path,std::string &out,size_t most){

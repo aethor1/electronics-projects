@@ -35,7 +35,7 @@ jobs:
       - name: Render the app pages
         run: |
           python3 ci-annotate.py 'build/MP3 Player.app/Contents/MacOS/SendToMP3' --render-pages build/pages
-          for page in connect playlists playlist-editor songs youtube-to-mp3 youtube-progress youtube-error youtube-saved flashcards player updates; do
+          for page in connect playlists playlist-editor songs youtube-to-mp3 youtube-no-player youtube-progress youtube-error youtube-saved flashcards player updates; do
             if [[ ! -s "build/pages/$page.png" || ! -s "build/pages/$page-dark.png" ]]; then
               echo "::error::Missing page preview for $page"
               exit 1
@@ -58,11 +58,20 @@ jobs:
             echo "::error::The packaged app crashed"
             exit 1
           fi
+      - name: Check the DMG
+        run: |
+          disk="$(mktemp -d)"
+          hdiutil attach build/MP3-Player.dmg -nobrowse -readonly -mountpoint "$disk"
+          test "$(readlink "$disk/Applications")" = /Applications
+          codesign --verify --strict "$disk/MP3 Player.app"
+          diff -r "$disk/MP3 Player.app" "build/unzipped/MP3 Player.app"
+          hdiutil detach "$disk" || hdiutil detach -force "$disk"
       - name: Upload app and page previews
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mp3-mac-app-and-previews
           path: |
+            waveshare-mp3-player/mac-app/build/MP3-Player.dmg
             waveshare-mp3-player/mac-app/build/MP3-Player.zip
             waveshare-mp3-player/mac-app/build/pages/*.png
           if-no-files-found: error

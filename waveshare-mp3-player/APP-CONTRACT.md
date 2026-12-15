@@ -13,8 +13,9 @@ The player's card is the volume that has `/.addys-mp3-player` in its root.
 | `/Player/settings.txt` | app | Theme, switches, app order |
 | `/Player/update.bin`, `/Player/update.txt` | app | New firmware |
 | `/Music/<Artist>/<Title>.mp3` | app | Songs. The folder is shown as the artist |
+| `/Music/<Title>.mp3` | player | Songs added over Wi-Fi. The app lists them under Other songs |
 | `/Playlists/<Name>.m3u8` | app and player | Playlists |
-| `/Player/cards/<Deck>.txt` | app | Flashcard decks |
+| `/Player/cards/<Deck>.txt` | app and player | Flashcard decks |
 | `/Player/cards/progress/<Deck>.txt` | player | Which cards are known |
 
 ## info.txt
@@ -63,6 +64,8 @@ color.accent=7C2DF2
 - Progress is one 8-digit hex FNV-1a hash per known card, made from the card's own text, so editing one card only resets that card.
 - When the app renames or deletes a deck it does the same to the progress file.
 - The player comes with no decks. The app offers a starter geometry deck.
+- The player can create an empty deck and add cards to the end of a deck. It never edits or removes existing cards. A card may have an empty back.
+- A name that already exists, ignoring case, is refused on both sides.
 
 ## Firmware update
 
@@ -81,7 +84,7 @@ sha256=<64 lowercase hex digits>
 ## Releases
 
 A GitHub release tagged `mp3-v<version>` holds `firmware.bin`, `firmware.txt` (same format as `update.txt`) and
-`MP3-Player.zip` (the Mac app). Keep `Send-to-MP3-Player.zip` with the legacy bundle folder name for the 1.0.0 updater.
+`MP3-Player.zip` (the Mac app, for its updater). `MP3-Player.dmg` is the same app for people to download. Keep `Send-to-MP3-Player.zip` with the legacy bundle folder name for the 1.0.0 updater.
 App and firmware share one version number.
 
 ## File rules

@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 struct ConnectionGuide: View {
+    let convert: () -> Void
+
     var body: some View {
         VStack(spacing: 23) {
             VStack(spacing: 8) {
@@ -17,8 +19,11 @@ struct ConnectionGuide: View {
                 step("add", 2, .punch, "Tap USB drive", "Choose the Mac or PC option.", target: CGRect(x: 6, y: 106, width: 228, height: 70))
                 step("usb", 3, .lagoon, "Stay on this screen", "Your library opens automatically.")
             }
-            Text("If your Mac asks to access the player, click Allow.")
-                .foregroundStyle(.secondary)
+            HStack(spacing: 18) {
+                Text("If your Mac asks to access the player, click Allow.")
+                    .foregroundStyle(.secondary)
+                Button(action: convert) { Label("Make an MP3 without the player", systemImage: "waveform") }
+            }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -13,6 +13,7 @@ enum Page: String, CaseIterable, Identifiable {
     case updates = "Updates"
 
     var id: Self { self }
+    var needsPlayer: Bool { self != .youtube && self != .updates }
     var icon: String {
         switch self {
         case .playlists: return "music.note.list"
@@ -35,9 +36,9 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.card == nil {
-                ConnectionGuide()
-            } else if model.data == nil {
+            if model.card == nil && page.needsPlayer {
+                ConnectionGuide { page = .youtube }
+            } else if model.data == nil && page.needsPlayer {
                 VStack(spacing: 14) {
                     Label("Couldn’t read the player", systemImage: "externaldrive.badge.exclamationmark")
                         .font(.title2.bold())
@@ -73,7 +74,7 @@ struct ContentView: View {
         .onAppear { model.refreshConnection() }
         .onReceive(timer) { _ in model.refreshConnection() }
         .onChange(of: model.card) { card in
-            if card == nil { page = .playlists }
+            if card == nil && page.needsPlayer { page = .playlists }
         }
         .onChange(of: page) { newPage in
             if newPage == .updates && !model.checkedUpdates { model.checkUpdates() }
@@ -130,25 +131,29 @@ struct ContentView: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
-                    Circle().fill(Color.lagoon).frame(width: 9, height: 9)
-                    Text("Connected").font(.headline)
+                    Circle().fill(model.card == nil ? Color.secondary : .lagoon).frame(width: 9, height: 9)
+                    Text(model.card == nil ? "Not connected" : "Connected").font(.headline)
                 }
                 if let data = model.data {
                     Text("\(data.songs.count) of \(data.info.maxSongs) songs")
                         .font(.callout).foregroundStyle(.secondary)
                 }
-                HStack {
-                    Button { model.eject() } label: {
-                        Label("Eject", systemImage: "eject.fill").frame(maxWidth: .infinity)
+                if model.card == nil {
+                    Button("How to Connect") { page = .playlists }
+                } else {
+                    HStack {
+                        Button { model.eject() } label: {
+                            Label("Eject", systemImage: "eject.fill").frame(maxWidth: .infinity)
+                        }
+                        .help("Eject before unplugging the player")
+                        .keyboardShortcut("e", modifiers: .command)
+                        Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                            .help("Refresh player")
+                            .accessibilityLabel("Refresh player")
+                            .keyboardShortcut("r", modifiers: .command)
                     }
-                    .help("Eject before unplugging the player")
-                    .keyboardShortcut("e", modifiers: .command)
-                    Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
-                        .help("Refresh player")
-                        .accessibilityLabel("Refresh player")
-                        .keyboardShortcut("r", modifiers: .command)
+                    .disabled(model.busy != nil)
                 }
-                .disabled(model.busy != nil)
             }
             .padding(16)
         }
@@ -252,7 +257,7 @@ struct SongsPage: View {
         let results = songs.filter {
             query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.artist.localizedCaseInsensitiveContains(query)
         }
-        return Dictionary(grouping: results, by: \.artist).sorted {
+        return Dictionary(grouping: results, by: \.artistLabel).sorted {
             $0.key.localizedStandardCompare($1.key) == .orderedAscending
         }
     }

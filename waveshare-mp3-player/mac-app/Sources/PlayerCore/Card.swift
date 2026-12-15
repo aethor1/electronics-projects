@@ -33,7 +33,8 @@ public struct CardSong: Identifiable, Hashable, Sendable {
     public let artist: String
     public let filename: String
     public var title: String { String(filename.dropLast(4)) }
-    public var path: String { "/Music/\(artist)/\(filename)" }
+    public var path: String { artist.isEmpty ? "/Music/\(filename)" : "/Music/\(artist)/\(filename)" }
+    public var artistLabel: String { artist.isEmpty ? "Other songs" : artist }
     public var id: String { path }
 
     public init(artist: String, filename: String) {
@@ -56,9 +57,9 @@ public struct Playlist: Identifiable, Equatable, Sendable {
         text.split(whereSeparator: \.isNewline).compactMap {
             let line = $0.drop(while: { $0 == "\u{FEFF}" })
             let parts = line.split(separator: "/", omittingEmptySubsequences: false)
-            guard parts.count == 4, parts[0].isEmpty, parts[1] == "Music",
-                  !parts[2].isEmpty, !parts[2].hasPrefix("."), !parts[3].hasPrefix("."),
-                  parts[3].lowercased().hasSuffix(".mp3") else { return nil }
+            guard (3...4).contains(parts.count), parts[0].isEmpty, parts[1] == "Music",
+                  parts.dropFirst(2).allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }),
+                  line.lowercased().hasSuffix(".mp3") else { return nil }
             return String(line)
         }
     }
@@ -159,7 +160,13 @@ public struct PlayerCard: Equatable, Sendable {
     private func songs() throws -> [CardSong] {
         let music = try directory(root, "Music")
         var result: [CardSong] = []
-        for artist in try entries(music) where try itemType(artist) == mode_t(S_IFDIR) {
+        for artist in try entries(music) {
+            guard try itemType(artist) == mode_t(S_IFDIR) else {
+                if artist.pathExtension.lowercased() == "mp3" {
+                    result.append(CardSong(artist: "", filename: artist.lastPathComponent))
+                }
+                continue
+            }
             for file in try entries(artist) where file.pathExtension.lowercased() == "mp3" {
                 if try itemType(file) == mode_t(S_IFREG) {
                     result.append(CardSong(artist: artist.lastPathComponent, filename: file.lastPathComponent))
@@ -206,8 +213,13 @@ public struct PlayerCard: Equatable, Sendable {
         return imported
     }
 
+    private func songFolder(_ song: CardSong) throws -> URL {
+        let music = try directory(root, "Music")
+        return try song.artist.isEmpty ? music : directory(music, song.artist)
+    }
+
     public func renameSong(_ song: CardSong, to title: String) throws {
-        let folder = try directory(try directory(root, "Music"), song.artist)
+        let folder = try songFolder(song)
         let source = folder.appendingPathComponent(song.filename)
         let limit = 240 - "/Music//".utf8.count - song.artist.utf8.count
         guard limit > 5 else { throw PlayerError.invalid("This artist folder has a name that is too long.") }
@@ -227,7 +239,7 @@ public struct PlayerCard: Equatable, Sendable {
     }
 
     public func deleteSong(_ song: CardSong) throws {
-        let source = try directory(try directory(root, "Music"), song.artist).appendingPathComponent(song.filename)
+        let source = try songFolder(song).appendingPathComponent(song.filename)
         try changeReferences(to: song, replacement: nil) { try remove(source) }
     }
 

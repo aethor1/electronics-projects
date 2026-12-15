@@ -29,9 +29,20 @@ cp Info.plist "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-rm -f "build/MP3-Player.zip" "build/Send-to-MP3-Player.zip"
+rm -f "build/MP3-Player.zip" "build/Send-to-MP3-Player.zip" "build/MP3-Player.dmg"
 ditto -c -k --keepParent "$app" "build/MP3-Player.zip"
-legacy="$(mktemp -d)"
-trap 'rm -rf "$legacy"' EXIT
-ditto "$app" "$legacy/Send to MP3 Player.app"
-ditto -c -k --keepParent "$legacy/Send to MP3 Player.app" "build/Send-to-MP3-Player.zip"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+ditto "$app" "$work/Send to MP3 Player.app"
+ditto -c -k --keepParent "$work/Send to MP3 Player.app" "build/Send-to-MP3-Player.zip"
+mkdir "$work/disk"
+ditto "$app" "$work/disk/MP3 Player.app"
+ln -s /Applications "$work/disk/Applications"
+for attempt in 1 2 3 4 5; do
+    if hdiutil create -volname "Install MP3 Player" -srcfolder "$work/disk" -fs HFS+ -format UDZO -ov "build/MP3-Player.dmg"; then
+        break
+    fi
+    if [[ "$attempt" == 5 ]]; then exit 1; fi
+    sleep 5
+done
+hdiutil verify "build/MP3-Player.dmg"

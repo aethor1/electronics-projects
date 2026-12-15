@@ -295,7 +295,7 @@ struct PlaylistsPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(song?.title ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
                     .lineLimit(1)
-                Text(song?.artist ?? "Song unavailable").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(song?.artistLabel ?? "Song unavailable").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             Menu {
@@ -335,7 +335,7 @@ struct PlaylistsPage: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(song.title).lineLimit(1)
-                                Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(song.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
                             Button {
