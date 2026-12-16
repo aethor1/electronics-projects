@@ -21,24 +21,70 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Test the player library
-        run: python3 ci-annotate.py swift test
+      - name: Test the player library and convert generated audio
+        env:
+          MP3_TEST_DOWNLOADS: "1"
+        run: python3 ci-annotate.py swift test --skip DownloadTests.testPublishedFirmware
+      - name: Verify the published firmware through the Mac updater
+        env:
+          MP3_TEST_DOWNLOADS: "1"
+          MP3_TEST_GITHUB_TOKEN: "${{ github.token }}"
+        run: python3 ci-annotate.py swift test --skip-build --filter DownloadTests.testPublishedFirmware
       - name: Build and sign both architectures
         run: python3 ci-annotate.py bash build-app.sh
       - name: Render the app pages
         run: |
-          python3 ci-annotate.py 'build/Send to MP3 Player.app/Contents/MacOS/SendToMP3' --render-pages build/pages
-          for page in playlists songs player updates find-music; do
-            if [[ ! -s "build/pages/$page.png" ]]; then
+          python3 ci-annotate.py 'build/MP3 Player.app/Contents/MacOS/SendToMP3' --render-pages build/pages
+          for page in connect playlists playlist-editor songs youtube-to-mp3 youtube-no-player youtube-progress youtube-error youtube-saved flashcards player updates; do
+            if [[ ! -s "build/pages/$page.png" || ! -s "build/pages/$page-dark.png" ]]; then
               echo "::error::Missing page preview for $page"
               exit 1
             fi
           done
+      - name: Open the packaged app from its ZIP
+        run: |
+          rm -rf build/unzipped
+          mkdir build/unzipped
+          ditto -x -k build/MP3-Player.zip build/unzipped
+          app="build/unzipped/MP3 Player.app"
+          codesign --verify --strict "$app"
+          lipo "$app/Contents/MacOS/SendToMP3" -verify_arch arm64 x86_64
+          open "$app"
+          sleep 15
+          pgrep -x SendToMP3
+          screencapture -x build/pages/packaged-app.png
+          pkill -x SendToMP3
+          if ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -q SendToMP3; then
+            echo "::error::The packaged app crashed"
+            exit 1
+          fi
+      - name: Check the DMG
+        run: python3 ci-annotate.py bash check-dmg.sh
       - name: Upload app and page previews
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mp3-mac-app-and-previews
           path: |
-            waveshare-mp3-player/mac-app/build/Send-to-MP3-Player.zip
+            waveshare-mp3-player/mac-app/build/MP3-Player.dmg
+            waveshare-mp3-player/mac-app/build/MP3-Player.zip
             waveshare-mp3-player/mac-app/build/pages/*.png
           if-no-files-found: error
+
+  youtube:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: waveshare-mp3-player/mac-app
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Convert generated audio and real YouTube videos, reported as blocked if YouTube refuses this runner
+        env:
+          MP3_TEST_DOWNLOADS: "1"
+          MP3_TEST_YOUTUBE: "1"
+        run: python3 ci-annotate.py swift test --filter 'YouTubeConversionTests|DownloadTests.testConvertGeneratedAudio|DownloadTests.testRealYouTube'

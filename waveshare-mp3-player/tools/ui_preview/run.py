@@ -51,7 +51,7 @@ lib.append(fonts)
 listing = build / 'objects.rsp'
 listing.write_text('\n'.join(f'"{path.as_posix()}"' for path in lib), encoding='utf-8')
 subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', *flags, str(here / 'preview.cpp'),
-                str(root / 'src/PlayerUi.cpp'), f'@{listing}', '-o', str(binary)], check=True)
+                str(root / 'src/PlayerUi.cpp'), str(root / 'src/school/Kit.cpp'), f'@{listing}', '-o', str(binary)], check=True)
 
 args.out.mkdir(parents=True, exist_ok=True)
 raw = build / 'frames'

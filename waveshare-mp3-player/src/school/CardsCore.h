@@ -9,6 +9,9 @@
 namespace school::cards {
 
 constexpr size_t kMaxCards = 500;
+constexpr size_t kMaxDecks = 60;
+constexpr size_t kMaxSideBytes = 400;
+constexpr size_t kMaxDeckNameBytes = 40;
 constexpr size_t kMaxDeckBytes = 65536;
 constexpr size_t kMaxProgressBytes = 16384;
 constexpr size_t kAgainSpacing = 3;
@@ -34,6 +37,72 @@ inline std::string progressPath(const std::string &deckName) {
 
 inline uint8_t asciiLower(uint8_t c) {
     return (c >= 'A' && c <= 'Z') ? uint8_t(c + ('a' - 'A')) : c;
+}
+
+inline std::string cleanDeckName(const std::string &typed) {
+    size_t a = 0;
+    while (a < typed.size() && typed[a] == ' ') ++a;
+    size_t b = typed.size();
+    while (b > a && typed[b - 1] == ' ') --b;
+    return typed.substr(a, b - a);
+}
+
+inline bool deckNameTaken(const std::vector<std::string> &files, const std::string &name) {
+    const std::string target = name + ".txt";
+    for (const auto &f : files) {
+        if (f.size() != target.size()) continue;
+        bool same = true;
+        for (size_t i = 0; i < target.size(); ++i) {
+            if (asciiLower(uint8_t(f[i])) != asciiLower(uint8_t(target[i]))) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return true;
+    }
+    return false;
+}
+
+inline bool isBlankSide(const std::string &text) {
+    for (char c : text) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return false;
+    }
+    return true;
+}
+
+inline std::string escapeSide(const std::string &text) {
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        if (c == '\\') {
+            out += "\\\\";
+        } else if (c == '\n') {
+            out += "\\n";
+        } else if (c == '\t') {
+            out.push_back(' ');
+        } else if (c == '\r') {
+            continue;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+inline bool appendCard(std::string &raw, const std::string &front, const std::string &back) {
+    if (isBlankSide(front)) return false;
+    const std::string ef = escapeSide(front);
+    const std::string eb = escapeSide(back);
+    const bool needLf = !raw.empty() && raw.back() != '\n';
+    const size_t addLen = (needLf ? 1u : 0u) + ef.size() + 1u + eb.size() + 1u;
+    if (addLen > kMaxDeckBytes || raw.size() > kMaxDeckBytes - addLen) return false;
+    raw.reserve(raw.size() + addLen);
+    if (needLf) raw.push_back('\n');
+    raw += ef;
+    raw.push_back('\t');
+    raw += eb;
+    raw.push_back('\n');
+    return true;
 }
 
 inline std::vector<std::string> filterDeckNames(const std::vector<std::string> &files) {

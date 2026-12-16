@@ -11,16 +11,14 @@ struct MP3Release: Decodable, Sendable {
 
     let tag_name: String
     let draft: Bool
+    let prerelease: Bool
     let assets: [Asset]
-    var version: Version? {
-        guard tag_name.hasPrefix("mp3-v") else { return nil }
-        return Version(String(tag_name.dropFirst(5)))
-    }
+    var version: Version? { Updates.version(tag: tag_name) }
 
     func asset(_ name: String) throws -> URL {
         guard let url = assets.first(where: { $0.name == name })?.browser_download_url,
               url.scheme == "https", url.host == "github.com",
-              url.path.hasPrefix("/aethor1/electronics-projects/releases/download/") else {
+              url.path == "/aethor1/electronics-projects/releases/download/\(tag_name)/\(name)" else {
             throw PlayerError.invalid("This update is missing \(name). Please tell the owner.")
         }
         return url
@@ -32,16 +30,16 @@ enum ReleaseService {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(Version.init)
     }
 
-    static func latest() async throws -> MP3Release? {
+    static func latest(session: URLSession = .shared) async throws -> MP3Release? {
         var next: URL? = URL(string: "https://api.github.com/repos/aethor1/electronics-projects/releases?per_page=100")
         var latest: MP3Release?
         while let page = next {
-            var request = URLRequest(url: page, timeoutInterval: 30)
+            var request = URLRequest(url: page, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             let http = try requireSuccess(response)
-            for release in try JSONDecoder().decode([MP3Release].self, from: data) where !release.draft {
+            for release in try JSONDecoder().decode([MP3Release].self, from: data) where !release.draft && !release.prerelease {
                 guard let version = release.version else { continue }
                 if let current = latest?.version, current >= version { continue }
                 latest = release
@@ -74,12 +72,12 @@ enum ReleaseService {
         let fm = FileManager.default
         guard installed.pathExtension == "app",
               fm.isWritableFile(atPath: installed.deletingLastPathComponent().path) else {
-            throw PlayerError.invalid("Move Send to MP3 Player to the Applications folder in your home folder, open it there, then try again.")
+            throw PlayerError.invalid("Move MP3 Player to the Applications folder in your home folder, open it there, then try again.")
         }
         let destination = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                      appropriateFor: installed, create: true)
         do {
-            let (temporary, response) = try await URLSession.shared.download(from: release.asset("Send-to-MP3-Player.zip"))
+            let (temporary, response) = try await URLSession.shared.download(from: release.asset("MP3-Player.zip"))
             defer { try? fm.removeItem(at: temporary) }
             _ = try requireSuccess(response)
             let zip = destination.appendingPathComponent("Update.zip")
@@ -88,7 +86,7 @@ enum ReleaseService {
             try fm.createDirectory(at: extracted, withIntermediateDirectories: false)
             try run("/usr/bin/unzip", ["-tq", zip.path], failure: "The app download is damaged. Try downloading it again.")
             try run("/usr/bin/ditto", ["-x", "-k", zip.path, extracted.path], failure: "The app download could not be opened.")
-            let candidate = extracted.appendingPathComponent("Send to MP3 Player.app", isDirectory: true)
+            let candidate = extracted.appendingPathComponent("MP3 Player.app", isDirectory: true)
             guard let bundle = Bundle(url: candidate), bundle.bundleIdentifier == bundleID,
                   let executable = bundle.executableURL, fm.isExecutableFile(atPath: executable.path),
                   let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,

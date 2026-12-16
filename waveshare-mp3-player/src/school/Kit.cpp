@@ -131,6 +131,7 @@ void Keypad::change(const char *const *map, const char *const *primary) {
     for (int i = 0; map[i][0]; ++i) {
         if (!strcmp(map[i], "\n")) continue;
         if (strcmp(map[i], LV_SYMBOL_BACKSPACE)) lv_btnmatrix_set_btn_ctrl(obj_, id, LV_BTNMATRIX_CTRL_NO_REPEAT | LV_BTNMATRIX_CTRL_CLICK_TRIG);
+        if (!strcmp(map[i], "space")) lv_btnmatrix_set_btn_width(obj_, id, 3);
         for (int k = 0; primary && primary[k][0]; ++k)
             if (!strcmp(map[i], primary[k])) lv_btnmatrix_set_btn_ctrl(obj_, id, LV_BTNMATRIX_CTRL_CHECKED);
         ++id;

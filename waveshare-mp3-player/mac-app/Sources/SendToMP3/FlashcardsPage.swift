@@ -17,6 +17,7 @@ struct FlashcardsPage: View {
                         Button("Blank Deck…", action: newDeck)
                         Button(StarterDeck.name, action: addStarter)
                     }
+                    .fixedSize()
                     .disabled(!model.canEdit || decks.count >= FlashcardCodec.maxDecks)
                     Spacer()
                     Text("\(decks.count) of \(FlashcardCodec.maxDecks) decks")
@@ -38,7 +39,7 @@ struct FlashcardsPage: View {
                                 HStack {
                                     Text(deck.name).font(.headline).lineLimit(1)
                                     Spacer()
-                                    deckActions(deck)
+                                    deckActions(deck).fixedSize()
                                 }
                                 if let cards = deck.cards {
                                     FlashcardEditor(model: model, deck: deck, saved: cards)
@@ -171,7 +172,10 @@ private struct FlashcardEditor: View {
                 Button("Import…", action: pickFile)
                     .disabled(cards.count >= FlashcardCodec.maxCards)
                 Spacer()
-                Button("Save", action: save).disabled(!dirty)
+                Button("Save", action: save)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!dirty)
             }
 
             HStack {
@@ -223,14 +227,22 @@ private struct FlashcardEditor: View {
         }
     }
 
+    private func cardField(_ title: String, _ text: Binding<String>, at index: Int) -> some View {
+        TextEditor(text: text)
+            .font(.body)
+            .scrollContentBackground(.hidden)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 58, maxHeight: 58)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary).allowsHitTesting(false) }
+            .accessibilityLabel("Card \(index + 1) \(title)")
+            .help(text.wrappedValue.isEmpty ? title : text.wrappedValue)
+    }
+
     private func cardRow(_ index: Int) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            TextField("Front", text: side(\.front, at: index), axis: .vertical)
-                .lineLimit(1...4)
-                .accessibilityLabel("Card \(index + 1) front")
-            TextField("Back", text: side(\.back, at: index), axis: .vertical)
-                .lineLimit(1...4)
-                .accessibilityLabel("Card \(index + 1) back")
+            cardField("Front", side(\.front, at: index), at: index)
+            cardField("Back", side(\.back, at: index), at: index)
             Menu {
                 Button("Move Up") { move(index, by: -1) }.disabled(index == 0)
                 Button("Move Down") { move(index, by: 1) }.disabled(index == cards.count - 1)
@@ -246,7 +258,6 @@ private struct FlashcardEditor: View {
             .menuStyle(.borderlessButton)
             .frame(width: 29)
         }
-        .textFieldStyle(.roundedBorder)
     }
 
     private func side(_ key: WritableKeyPath<Flashcard, String>, at index: Int) -> Binding<String> {

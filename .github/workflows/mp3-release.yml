@@ -63,12 +63,13 @@ jobs:
         run: |
           python3 ci-annotate.py swift test
           python3 ci-annotate.py bash build-app.sh "$MP3_VERSION"
+          python3 ci-annotate.py bash check-dmg.sh
       - name: Assemble release files
         env:
           MP3_VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir release
-          cp "mac-app/build/Send-to-MP3-Player.zip" release/
+          cp mac-app/build/{MP3-Player.dmg,MP3-Player.zip,Send-to-MP3-Player.zip} release/
           cp ".pio/build/$PLATFORMIO_ENV/firmware.bin" release/
           python - <<'PY'
           import hashlib
@@ -82,6 +83,8 @@ jobs:
           version = os.environ["MP3_VERSION"]
           digest = hashlib.sha256(image).hexdigest()
           (folder / "firmware.txt").write_bytes(f"version={version}\nsize={len(image)}\nsha256={digest}\n".encode("utf-8"))
+          notes = Path("RELEASE-NOTES.md").read_text(encoding="utf-8")
+          (folder / "notes.md").write_text(notes.replace("{version}", version).replace("{sha256}", digest), encoding="utf-8")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -105,5 +108,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
-            release/firmware.bin release/firmware.txt release/Send-to-MP3-Player.zip
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "MP3 Player ${GITHUB_REF_NAME#mp3-v}" --notes-file release/notes.md \
+            "release/MP3-Player.dmg#MP3-Player.dmg (Mac app, start here)" \
+            "release/firmware.bin#firmware.bin (the player firmware)" \
+            "release/firmware.txt#firmware.txt (used by the app updater)" \
+            "release/MP3-Player.zip#MP3-Player.zip (used by the app updater)" \
+            "release/Send-to-MP3-Player.zip#Send-to-MP3-Player.zip (used by the 1.0.0 app updater)"

@@ -10,6 +10,7 @@ final class PlayerModel: ObservableObject {
         let details: String
     }
 
+    let converter = YouTubeConverter()
     @Published private(set) var card: PlayerCard?
     @Published private(set) var data: CardSnapshot?
     @Published private(set) var busy: String?
@@ -20,29 +21,24 @@ final class PlayerModel: ObservableObject {
     @Published var selectedPlaylist: String?
     @Published var selectedDeck: String?
     @Published var deckDrafts: [String: [Flashcard]] = [:]
+    private var updateCopied = false
     private let preview: Bool
 
-    init(previewCard: PlayerCard? = nil) {
-        preview = previewCard != nil
+    init(previewCard: PlayerCard? = nil, previewDisconnected: Bool = false) {
+        preview = previewCard != nil || previewDisconnected
         if let previewCard {
             card = previewCard
             data = try? previewCard.snapshot()
-            selectedPlaylist = data?.playlists.first?.id
             selectedDeck = data?.flashcardDecks?.first?.id
-            release = MP3Release(tag_name: "mp3-v1.1.0", draft: false, assets: [])
-            checkedUpdates = true
         }
     }
 
     var canEdit: Bool { card != nil && data != nil && busy == nil }
     var hasAppUpdate: Bool {
-        guard let version = release?.version else { return false }
-        return ReleaseService.installedVersion.map { version > $0 } ?? true
+        Updates.hasAppUpdate(latest: release?.version, installed: ReleaseService.installedVersion)
     }
     var hasFirmwareUpdate: Bool {
-        guard let version = release?.version else { return false }
-        guard let installed = data?.info.version else { return true }
-        return version > installed
+        Updates.hasPlayerUpdate(latest: release?.version, installed: data?.info.version)
     }
 
     func refreshConnection() {
@@ -61,10 +57,13 @@ final class PlayerModel: ObservableObject {
 
     private func setCard(_ found: PlayerCard?) {
         if card != found {
+            updateCopied = false
             selectedPlaylist = nil
             selectedDeck = nil
             deckDrafts = [:]
         }
+        problem = nil
+        status = nil
         card = found
         data = nil
         guard let found else { return }
@@ -78,9 +77,7 @@ final class PlayerModel: ObservableObject {
 
     private func repairSelection() {
         if data?.playlists.contains(where: { $0.id == selectedPlaylist }) != true {
-            selectedPlaylist = data?.playlists.first?.id
-            release = MP3Release(tag_name: "mp3-v1.1.0", draft: false, assets: [])
-            checkedUpdates = true
+            selectedPlaylist = nil
         }
         if let decks = data?.flashcardDecks {
             if !decks.contains(where: { $0.id == selectedDeck }) { selectedDeck = decks.first?.id }
@@ -93,11 +90,15 @@ final class PlayerModel: ObservableObject {
 
     func eject() {
         guard let card, busy == nil, !preview else { return }
+        guard deckDrafts.isEmpty else {
+            return report("Eject player", PlayerError.invalid("Save or discard your changes in Flashcards before ejecting."))
+        }
         problem = nil
         do {
             try NSWorkspace.shared.unmountAndEjectDevice(at: card.root)
+            let updating = updateCopied
             setCard(nil)
-            status = status?.hasPrefix("Update copied.") == true
+            status = updating
                 ? "Keep the player plugged in until the update finishes and it restarts."
                 : "You can unplug the player now."
         } catch {
@@ -144,14 +145,16 @@ final class PlayerModel: ObservableObject {
     func checkUpdates() {
         guard busy == nil, !preview else { return }
         begin("Check for updates")
+        release = nil
+        checkedUpdates = false
         Task {
             defer { busy = nil }
             do {
                 release = try await ReleaseService.latest()
                 checkedUpdates = true
-                if release == nil { status = "No updates have been published yet." }
+                status = Updates.summary(latest: release?.version, app: ReleaseService.installedVersion, player: data?.info)
             } catch {
-                report("Check for updates", error, fallback: "Could not check for updates. Check your internet connection and try again.")
+                report("Check for updates", error, fallback: Updates.checkFailure(error))
             }
         }
     }
@@ -166,6 +169,7 @@ final class PlayerModel: ObservableObject {
                 try await Task.detached(priority: .userInitiated) {
                     try card.stageFirmware(bytes, manifest: manifest)
                 }.value
+                updateCopied = true
                 status = "Update copied. Eject the player to install it, and keep it plugged in until it restarts."
             } catch {
                 if (try? card.check()) == nil { setCard(nil) }
@@ -180,7 +184,9 @@ final class PlayerModel: ObservableObject {
     }
 
     func updateApp() {
-        guard busy == nil, let release, hasAppUpdate, !preview, let id = Bundle.main.bundleIdentifier else { return }
+        guard busy == nil, !converter.busy, let release, hasAppUpdate, !preview, let id = Bundle.main.bundleIdentifier else { return }
+        let unsaved = PlayerError.invalid("Save or discard your flashcard changes, then update the app.")
+        guard deckDrafts.isEmpty else { return report("Install Mac app update", unsaved) }
         begin("Install Mac app update")
         let installed = Bundle.main.bundleURL
         Task {
@@ -190,6 +196,7 @@ final class PlayerModel: ObservableObject {
                 let staging = candidate.deletingLastPathComponent().deletingLastPathComponent()
                 var cleanUp = true
                 defer { if cleanUp { try? FileManager.default.removeItem(at: staging) } }
+                guard deckDrafts.isEmpty else { throw unsaved }
                 try ReleaseService.swapApp(installed, with: candidate)
                 do {
                     let configuration = NSWorkspace.OpenConfiguration()
@@ -201,6 +208,7 @@ final class PlayerModel: ObservableObject {
                     cleanUp = true
                     throw error
                 }
+                try? FileManager.default.removeItem(at: staging)
                 NSApp.terminate(nil)
             } catch {
                 report("Install Mac app update", error, fallback: error is PlayerError ? nil :

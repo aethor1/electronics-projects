@@ -1,6 +1,7 @@
 import AppKit
 import PlayerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 struct PlaylistsPage: View {
@@ -8,7 +9,10 @@ struct PlaylistsPage: View {
     @State private var query = ""
     @State private var namePrompt: NamePrompt?
     @State private var deletePrompt: DeletePrompt?
+    @State private var coverError: String?
+    @State private var coverRevision = 0
 
+    private var covers: PlaylistCovers? { model.card.map { PlaylistCovers(volume: $0.root) } }
     private var lists: [Playlist] { model.data?.playlists ?? [] }
     private var songs: [CardSong] { model.data?.songs ?? [] }
     private var selected: Playlist? { lists.first { $0.id == model.selectedPlaylist } }
@@ -19,29 +23,21 @@ struct PlaylistsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Picker("Playlist", selection: $model.selectedPlaylist) {
-                    if lists.isEmpty { Text("No playlists yet").tag(String?.none) }
-                    ForEach(lists) { list in Text(list.name).tag(Optional(list.id)) }
-                }
-                .frame(maxWidth: 320)
-                Button("New Playlist…", action: newPlaylist).disabled(!model.canEdit)
-                Spacer()
-                if let selected { playlistMenu(selected) }
-            }
             if let selected {
+                editorHeader(selected)
                 HStack(alignment: .top, spacing: 16) {
                     trackList(selected)
                     library(selected)
                 }
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Make a playlist").font(.title2.weight(.semibold))
-                    Text("Choose New Playlist, then add songs from your library.").foregroundStyle(.secondary)
-                }
-                .frame(maxHeight: .infinity, alignment: .center)
+            } else if let data = model.data {
+                gallery(data)
             }
         }
+        .alert("Couldn’t save the cover", isPresented: Binding(
+            get: { coverError != nil }, set: { if !$0 { coverError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(coverError ?? "") }
         .sheet(item: $namePrompt) { NameEditor($0) }
         .alert(deletePrompt?.title ?? "", isPresented: Binding(
             get: { deletePrompt != nil }, set: { if !$0 { deletePrompt = nil } }
@@ -53,7 +49,159 @@ struct PlaylistsPage: View {
         }
     }
 
+    private func gallery(_ data: CardSnapshot) -> some View {
+        let presets = data.artistPresets
+        let full = lists.count >= data.info.maxPlaylists
+        let columns = [GridItem(.adaptive(minimum: 134, maximum: 190), spacing: 18, alignment: .top)]
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Group {
+                    if full {
+                        Text("Playlist limit reached. Delete a playlist to make room.")
+                    } else if lists.isEmpty {
+                        Text(presets.isEmpty ? "Make your first playlist." : "Start from an artist or make your own mix.")
+                    } else {
+                        Text("\(lists.count) of \(data.info.maxPlaylists) playlists")
+                    }
+                }
+                .foregroundStyle(.secondary)
+                Spacer()
+                Button(action: newPlaylist) { Label("New Playlist", systemImage: "plus") }
+                    .buttonStyle(PrimaryAction())
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(!model.canEdit || full)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !lists.isEmpty {
+                        Text("On your player").font(.system(.title2, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+                            ForEach(lists) { list in
+                                Button {
+                                    query = ""
+                                    model.selectedPlaylist = list.id
+                                } label: {
+                                    tile(list.name, count: list.songs.count, file: covers?.file(list.id))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Open \(list.name)")
+                                .disabled(!model.canEdit)
+                            }
+                        }
+                    }
+                    if !presets.isEmpty {
+                        if !lists.isEmpty { Divider() }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Artist playlists").font(.system(.title2, design: .rounded).weight(.bold)).accessibilityAddTraits(.isHeader)
+                            Text("Add all of one artist’s songs as an editable playlist.").foregroundStyle(.secondary)
+                        }
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+                            ForEach(presets) { preset in
+                                Button {
+                                    query = ""
+                                    model.edit("Add artist playlist") { card in
+                                        let id = try card.createArtistPlaylist(preset.artist)
+                                        return ("Added \(preset.artist) to Playlists.", id)
+                                    }
+                                } label: {
+                                    tile(preset.artist, count: preset.songs.count, add: true)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Add \(preset.artist) playlist, \(songCount(preset.songs.count))")
+                                .help("Create a playlist with all \(preset.artist) songs")
+                                .disabled(!model.canEdit || full)
+                            }
+                        }
+                    } else if lists.isEmpty {
+                        Label("Import MP3s with artist names in Songs to see artist playlists.", systemImage: "music.note")
+                            .foregroundStyle(.secondary).padding(.vertical, 24)
+                    }
+                    Button("Photo credits") {
+                        NSWorkspace.shared.open(Artwork.folder.appendingPathComponent("Artists/Credits.txt"))
+                    }
+                    .buttonStyle(.link).font(.caption).padding(.top, 4)
+                }
+                .padding(.trailing, 10).padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func tile(_ name: String, count: Int, file: URL? = nil, add: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            PlaylistArtwork(name: name, custom: file)
+                .shadow(color: .midnight.opacity(0.12), radius: 4, y: 3)
+            Text(name).font(.system(.headline, design: .rounded).weight(.bold)).lineLimit(1)
+            HStack {
+                Text(songCount(count)).foregroundStyle(.secondary)
+                Spacer()
+                if add {
+                    Label("Add", systemImage: "plus")
+                        .font(.system(.caption, design: .rounded).weight(.bold))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color.grape.opacity(0.15), in: Capsule())
+                }
+            }
+            .font(.callout)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func songCount(_ count: Int) -> String { count == 1 ? "1 song" : "\(count) songs" }
+
+    private func editorHeader(_ list: Playlist) -> some View {
+        let file = covers?.file(list.id)
+        let hasCover = file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        return HStack(spacing: 14) {
+            Button {
+                model.selectedPlaylist = nil
+            } label: { Label("All Playlists", systemImage: "chevron.left") }
+            .keyboardShortcut("[", modifiers: .command)
+            Button { chooseCover(list) } label: {
+                PlaylistArtwork(name: list.name, custom: file).frame(width: 72, height: 72).id(coverRevision)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Choose cover for \(list.name)")
+            .help("Choose an image to use on this Mac")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(list.name).font(.system(.title2, design: .rounded).weight(.bold)).lineLimit(1)
+                HStack {
+                    Button(hasCover ? "Change Cover…" : "Choose Cover…") { chooseCover(list) }
+                    if hasCover {
+                        Button("Reset Cover") { updateCover(list, image: nil) }
+                    }
+                }
+                .buttonStyle(.link)
+            }
+            Spacer()
+            playlistMenu(list).fixedSize()
+        }
+        .disabled(!model.canEdit)
+    }
+
+    private func chooseCover(_ list: Playlist) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a playlist cover to show on this Mac."
+        panel.prompt = "Use Cover"
+        if panel.runModal() == .OK, let image = panel.url, selected?.id == list.id {
+            updateCover(list, image: image)
+        }
+    }
+
+    private func updateCover(_ list: Playlist, image: URL?) {
+        guard model.canEdit, let covers else { return }
+        do {
+            if let image { try covers.save(image, for: list.id) }
+            else { try covers.remove(list.id) }
+            coverRevision += 1
+        } catch {
+            coverError = error.localizedDescription
+        }
+    }
+
     private func newPlaylist() {
+        query = ""
         namePrompt = NamePrompt(title: "New playlist", initial: "") { name in
             model.edit("Create playlist") { card in
                 let id = try card.createPlaylist(name)
@@ -68,6 +216,8 @@ struct PlaylistsPage: View {
                 namePrompt = NamePrompt(title: "Rename playlist", initial: list.name) { name in
                     model.edit("Rename playlist") { card in
                         let id = try card.renamePlaylist(list, to: name)
+                        do { try PlaylistCovers(volume: card.root).rename(list.id, to: id) }
+                        catch { return ("Playlist renamed. Choose the cover again on this Mac.", id) }
                         return ("Playlist renamed.", id)
                     }
                 }
@@ -77,6 +227,8 @@ struct PlaylistsPage: View {
                                             message: "The songs will stay in your library.") {
                     model.edit("Delete playlist") { card in
                         try card.deletePlaylist(list)
+                        do { try PlaylistCovers(volume: card.root).remove(list.id) }
+                        catch { return ("Playlist deleted. Its local cover couldn’t be removed.", nil) }
                         return ("Playlist deleted.", nil)
                     }
                 }
@@ -88,8 +240,9 @@ struct PlaylistsPage: View {
     private func trackList(_ list: Playlist) -> some View {
         let labels = Dictionary(uniqueKeysWithValues: songs.map { ($0.path, $0) })
         return VStack(alignment: .leading, spacing: 8) {
-            Text(list.name).font(.headline).lineLimit(1)
-            Text("\(list.songs.count) songs · Drag to reorder").font(.caption).foregroundStyle(.secondary)
+            Text(songCount(list.songs.count)).font(.headline)
+            Text(list.songs.isEmpty ? "Click + beside a song to add it." : "Drag songs to reorder them.")
+                .foregroundStyle(.secondary).frame(height: 22)
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(list.songs.indices, id: \.self) { index in
@@ -116,7 +269,7 @@ struct PlaylistsPage: View {
         Text(label)
             .font(.caption)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+            .background(Color.grape.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func importIntoPlaylist(_ urls: [URL], list: Playlist) -> Bool {
@@ -142,7 +295,7 @@ struct PlaylistsPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(song?.title ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent)
                     .lineLimit(1)
-                Text(song?.artist ?? "Song unavailable").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(song?.artistLabel ?? "Song unavailable").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             Menu {
@@ -174,11 +327,15 @@ struct PlaylistsPage: View {
             TextField("Search the library", text: $query).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(spacing: 2) {
+                    if filteredSongs.isEmpty {
+                        Text(query.isEmpty ? "Drop MP3s on the left to get started." : "No matching songs.")
+                            .foregroundStyle(.secondary).padding()
+                    }
                     ForEach(filteredSongs) { song in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(song.title).lineLimit(1)
-                                Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(song.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
                             Button {

@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Send to MP3 Player</string>
+    <string>MP3 Player</string>
     <key>CFBundleDisplayName</key>
-    <string>Send to MP3 Player</string>
+    <string>MP3 Player</string>
     <key>CFBundleIdentifier</key>
     <string>local.addy.sendtomp3</string>
     <key>CFBundleExecutable</key>
@@ -24,6 +24,8 @@
     <string>NSApplication</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Saves converted MP3s in Downloads so you can keep them or send them to your player.</string>
     <key>NSRemovableVolumesUsageDescription</key>
     <string>Reads and saves songs, playlists, and settings on your MP3 player.</string>
 </dict>

@@ -6,14 +6,24 @@ import SwiftUI
 @MainActor
 struct SendToMP3App: App {
     @StateObject private var model = PlayerModel()
+    @AppStorage("macAppearance") private var appearance = MacAppearance.system
 
     var body: some Scene {
-        WindowGroup("Send to MP3 Player") {
+        WindowGroup("MP3 Player") {
             ContentView(model: model)
                 .frame(minWidth: 900, minHeight: 610)
+                .preferredColorScheme(appearance.scheme)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    model.converter.cancel()
+                }
         }
         .defaultSize(width: 1040, height: 680)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .toolbar) {
+                AppearancePicker()
+            }
+        }
     }
 }
 
@@ -46,21 +56,24 @@ private enum PageSnapshots {
         try Data().write(to: root.appendingPathComponent(PlayerCard.marker))
         let info = root.appendingPathComponent("Player", isDirectory: true)
         try fm.createDirectory(at: info, withIntermediateDirectories: false)
-        try Data("version=1.0.0\napps=chess:Chess,dots:Dots & Boxes\nmax_songs=512\nmax_playlists=50\nupdate=ok\n".utf8)
+        try Data("version=1.0.0\napps=chess:Chess,dots:Dots & Boxes,four:Four in a Row,tictac:Tic-Tac-Toe,pong:Ping Pong,flappy:Flappy Note,snake:Snake,merge:2048,cards:Flashcards,geometry:Geometry,units:Units,moles:Moles,atoms:Atoms\nschool=cards,geometry,units,moles,atoms\nmax_songs=512\nmax_playlists=50\nupdate=ok\n".utf8)
             .write(to: info.appendingPathComponent("info.txt"))
         let player = try PlayerCard(root: root)
-        for filename in ["Laufey - Valentine.mp3", "Laufey - From The Start.mp3", "Beyoncé - Halo.mp3", "Édith Piaf - La Vie en rose.mp3"] {
-            try Data([0xFF, 0xFB]).write(to: root.appendingPathComponent(filename))
-        }
-        let imported = try player.importSongs(
-            ["Laufey - Valentine.mp3", "Laufey - From The Start.mp3", "Beyoncé - Halo.mp3", "Édith Piaf - La Vie en rose.mp3"]
-                .map { root.appendingPathComponent($0) }
-        )
+        let filenames = [
+            "Laufey - Valentine.mp3", "Laufey - From The Start.mp3", "Beyoncé - Halo.mp3",
+            "Arctic Monkeys - 505.mp3", "Bruno Mars - Treasure.mp3", "Olivia Rodrigo - Deja Vu.mp3",
+            "Don Toliver - No Idea.mp3", "Malcolm Todd - Chest Pain.mp3"
+        ]
+        let files = filenames.map { root.appendingPathComponent($0) }
+        for file in files { try Data([0xFF, 0xFB]).write(to: file) }
+        let imported = try player.importSongs(files)
         let name = try player.createPlaylist("Sunday Favorites")
         let state = try player.snapshot()
         if let list = state.playlists.first(where: { $0.id == name }) {
             try player.savePlaylist(list, paths: [imported[0].path, imported[2].path, imported[3].path])
         }
+        _ = try player.createArtistPlaylist("Laufey")
+        _ = try player.createArtistPlaylist("Beyoncé")
         _ = try player.createDeck(StarterDeck.name, cards: StarterDeck.cards)
 
         let app = NSApplication.shared
@@ -70,12 +83,13 @@ private enum PageSnapshots {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         let model = PlayerModel(previewCard: player)
-        for page in Page.allCases {
+        func capture(_ model: PlayerModel, _ page: Page, _ slug: String) throws {
             let view = NSHostingView(rootView: ContentView(model: model, page: page)
-                .frame(width: size.width, height: size.height))
+                .frame(width: size.width, height: size.height)
+                .background(Color(nsColor: .windowBackgroundColor)))
             view.frame = NSRect(origin: .zero, size: size)
             window.contentView = view
-            window.orderFront(nil)
+            window.makeKeyAndOrderFront(nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             view.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
@@ -86,8 +100,37 @@ private enum PageSnapshots {
             guard let png = bitmap.representation(using: .png, properties: [:]) else {
                 throw PlayerError.invalid("Could not save \(page.rawValue).")
             }
-            let slug = page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-")
             try png.write(to: output.appendingPathComponent(slug + ".png"))
+        }
+        try capture(PlayerModel(previewDisconnected: true), .playlists, "connect")
+        try capture(PlayerModel(previewDisconnected: true), .youtube, "youtube-no-player")
+        for page in Page.allCases {
+            try capture(model, page, page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))
+        }
+        model.selectedPlaylist = name
+        try capture(model, .playlists, "playlist-editor")
+        let states: [(YouTubeConverter.Stage, String)] = [
+            (.downloading(0.42), "progress"),
+            (.failed(YouTubeVideo.explain("ERROR: [youtube] YE7VzlLtp-4: Sign in to confirm you’re not a bot.")), "error"),
+            (.finished(URL(fileURLWithPath: "/Downloads/Big Buck Bunny [YE7VzlLtp-4].mp3")), "saved")
+        ]
+        for (stage, slug) in states {
+            model.converter.stage = stage
+            try capture(model, .youtube, "youtube-\(slug)")
+        }
+        model.converter.stage = .idle
+        app.appearance = NSAppearance(named: .darkAqua)
+        model.selectedPlaylist = nil
+        try capture(PlayerModel(previewDisconnected: true), .playlists, "connect-dark")
+        try capture(PlayerModel(previewDisconnected: true), .youtube, "youtube-no-player-dark")
+        for page in Page.allCases {
+            try capture(model, page, page.rawValue.lowercased().replacingOccurrences(of: " ", with: "-") + "-dark")
+        }
+        model.selectedPlaylist = name
+        try capture(model, .playlists, "playlist-editor-dark")
+        for (stage, slug) in states {
+            model.converter.stage = stage
+            try capture(model, .youtube, "youtube-\(slug)-dark")
         }
         window.orderOut(nil)
     }

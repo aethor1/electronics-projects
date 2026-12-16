@@ -7,6 +7,7 @@ struct PlayerPage: View {
     @ObservedObject var model: PlayerModel
     let data: CardSnapshot
     @State private var draft: PlayerCore.Settings
+    @State private var school: Bool
     @State private var choice: String
     @State private var custom: Color
 
@@ -14,20 +15,11 @@ struct PlayerPage: View {
         self.model = model
         self.data = data
         _draft = State(initialValue: data.settings)
+        _school = State(initialValue: data.info.games.isEmpty)
         let current = data.settings.theme
         let preset = Theme.presets.first { Theme(accent: $0.accent) == current }
         _choice = State(initialValue: current == nil ? "Default Purple" : (preset?.name ?? "Custom"))
         _custom = State(initialValue: Color(rgb: current?["accent"] ?? Theme.purple["accent"]))
-    }
-
-    private var visibleGames: [Game] {
-        guard let ids = draft.apps else { return data.info.games }
-        let games = Dictionary(uniqueKeysWithValues: data.info.games.map { ($0.id, $0) })
-        return ids.compactMap { games[$0] }
-    }
-
-    private var hiddenGames: [Game] {
-        data.info.games.filter { !visibleGames.contains($0) }
     }
 
     var body: some View {
@@ -35,40 +27,35 @@ struct PlayerPage: View {
             ScrollView {
                 HStack(alignment: .top, spacing: 24) {
                     VStack(alignment: .leading, spacing: 16) {
-                        Toggle("Show the play queue", isOn: $draft.queue)
-                        Toggle("Allow deleting songs on the player", isOn: $draft.delete)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Playback").font(.headline)
+                            Toggle("Show the play queue", isOn: $draft.queue)
+                            Toggle("Allow deleting songs on the player", isOn: $draft.delete)
+                        }
                         Divider()
-                        Text("Apps").font(.headline)
-                        if data.info.games.isEmpty {
-                            Text(data.info.version == nil ? "Update the player to manage apps." : "This player has no apps.")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(visibleGames) { game in
-                            HStack {
-                                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                                Toggle(game.name, isOn: gameBinding(game))
-                                Spacer()
-                                Button {
-                                    move(game.id, by: -1)
-                                } label: { Image(systemName: "arrow.up") }
-                                    .accessibilityLabel("Move \(game.name) up")
-                                    .disabled(visibleGames.first == game)
-                                Button {
-                                    move(game.id, by: 1)
-                                } label: { Image(systemName: "arrow.down") }
-                                    .accessibilityLabel("Move \(game.name) down")
-                                    .disabled(visibleGames.last == game)
+                        if data.info.apps.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Apps").font(.headline)
+                                Text(data.info.version == nil ? "Update the player to manage apps." : "This player has no apps.")
+                                    .foregroundStyle(.secondary)
                             }
-                            .contentShape(Rectangle())
-                            .draggable("game:" + game.id)
-                            .dropDestination(for: String.self) { items, _ in
-                                reorder(items, before: game.id)
+                        } else {
+                            if !data.info.games.isEmpty && !data.info.school.isEmpty {
+                                Picker("Apps", selection: $school) {
+                                    Text("Games").tag(false)
+                                    Text("School").tag(true)
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                            } else {
+                                Text(school ? "School" : "Games").font(.headline)
                             }
+                            appList
                         }
-                        ForEach(hiddenGames) { game in Toggle(game.name, isOn: gameBinding(game)) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 14) {
+                        Text("Appearance").font(.headline)
                         Picker("Theme", selection: $choice) {
                             Text("Default Purple").tag("Default Purple")
                             ForEach(Theme.presets.map(\.name), id: \.self) { Text($0).tag($0) }
@@ -85,6 +72,7 @@ struct PlayerPage: View {
             }
             .disabled(model.busy != nil)
             HStack {
+                Text("Save, then eject to apply changes.").foregroundStyle(.secondary)
                 Spacer()
                 Button("Save to Player") {
                     let settings = draft
@@ -94,6 +82,7 @@ struct PlayerPage: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut("s", modifiers: .command)
                 .disabled(!model.canEdit || data.settings.text() == draft.text())
             }
         }
@@ -101,35 +90,46 @@ struct PlayerPage: View {
         .onChange(of: custom) { _ in if choice == "Custom" { updateTheme(choice) } }
     }
 
-    private func gameBinding(_ game: Game) -> Binding<Bool> {
+    private var appList: some View {
+        let visible = draft.visibleApps(in: data.info, school: school)
+        let hidden = draft.hiddenApps(in: data.info, school: school)
+        let prefix = school ? "school:" : "game:"
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Check the apps you want. Drag to change their order.")
+                .foregroundStyle(.secondary)
+            ForEach(visible) { item in
+                HStack {
+                    Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                    Toggle(item.name, isOn: appBinding(item))
+                    Spacer()
+                    Button {
+                        draft.moveApp(item.id, by: -1, in: data.info)
+                    } label: { Image(systemName: "arrow.up") }
+                        .accessibilityLabel("Move \(item.name) up")
+                        .disabled(visible.first == item)
+                    Button {
+                        draft.moveApp(item.id, by: 1, in: data.info)
+                    } label: { Image(systemName: "arrow.down") }
+                        .accessibilityLabel("Move \(item.name) down")
+                        .disabled(visible.last == item)
+                }
+                .contentShape(Rectangle())
+                .draggable(prefix + item.id)
+                .dropDestination(for: String.self) { items, _ in
+                    guard let first = items.first, first.hasPrefix(prefix) else { return false }
+                    return draft.reorderApp(String(first.dropFirst(prefix.count)), onto: item.id, in: data.info)
+                }
+            }
+            ForEach(hidden) { item in Toggle(item.name, isOn: appBinding(item)) }
+        }
+    }
+
+    private func appBinding(_ item: Game) -> Binding<Bool> {
         Binding {
-            visibleGames.contains(game)
+            draft.visibleApps(in: data.info, school: item.school).contains(item)
         } set: { show in
-            var games = visibleGames.map(\.id)
-            games.removeAll { $0 == game.id }
-            if show { games.append(game.id) }
-            draft.apps = games
+            draft.setApp(item.id, visible: show, in: data.info)
         }
-    }
-
-    private func move(_ id: String, by offset: Int) {
-        var ids = visibleGames.map(\.id)
-        guard let source = ids.firstIndex(of: id), ids.indices.contains(source + offset) else { return }
-        ids.swapAt(source, source + offset)
-        draft.apps = ids
-    }
-
-    private func reorder(_ items: [String], before target: String) -> Bool {
-        guard let item = items.first, item.hasPrefix("game:") else { return false }
-        let source = String(item.dropFirst(5))
-        var ids = visibleGames.map(\.id)
-        guard let from = ids.firstIndex(of: source), let to = ids.firstIndex(of: target) else { return false }
-        if from != to {
-            ids.remove(at: from)
-            ids.insert(source, at: to)
-            draft.apps = ids
-        }
-        return true
     }
 
     private func updateTheme(_ selection: String) {
@@ -179,14 +179,18 @@ private struct NowPlayingPreview: View {
             }
             .padding(12)
             .background(Color(rgb: theme["card"]), in: RoundedRectangle(cornerRadius: 9))
-            HStack {
-                Image(systemName: "backward.end.fill")
-                Spacer()
-                Image(systemName: "pause.fill")
-                    .padding(9)
-                    .background(Color(rgb: theme["accent"]), in: Circle())
-                Spacer()
-                Image(systemName: "forward.end.fill")
+            ZStack {
+                HStack {
+                    Image(systemName: "backward.end.fill")
+                    Spacer()
+                    Image(systemName: "forward.end.fill")
+                }
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 1).fill(Color(rgb: theme["ink"])).frame(width: 3, height: 10)
+                    RoundedRectangle(cornerRadius: 1).fill(Color(rgb: theme["ink"])).frame(width: 3, height: 10)
+                }
+                .frame(width: 30, height: 30)
+                .background(Color(rgb: theme["accent"]), in: Circle())
             }
             .padding(.horizontal, 22)
             .foregroundStyle(Color(rgb: theme["ink"]))

@@ -65,6 +65,31 @@ final class PlayerCoreTests: XCTestCase {
         XCTAssertEqual(try card.snapshot().playlists.map(\.name), ["Vacances"])
     }
 
+    func testSongsAddedOverWiFi() throws {
+        let card = try fakeCard()
+        let music = card.root.appendingPathComponent("Music")
+        try fm.createDirectory(at: music.appendingPathComponent("Laufey"), withIntermediateDirectories: true)
+        try Data([0xFF]).write(to: music.appendingPathComponent("Laufey/Valentine.mp3"))
+        try Data([0xFF]).write(to: music.appendingPathComponent("Phone Song.mp3"))
+        try Data([0xFF]).write(to: music.appendingPathComponent("notes.txt"))
+        let state = try card.snapshot()
+        let loose = try XCTUnwrap(state.songs.first { $0.artist.isEmpty })
+        XCTAssertEqual(state.songs.count, 2)
+        XCTAssertEqual(loose.path, "/Music/Phone Song.mp3")
+        XCTAssertEqual(state.artistPresets.map(\.artist), ["Laufey"])
+
+        let name = try card.createPlaylist("Mix")
+        let list = try XCTUnwrap(card.snapshot().playlists.first { $0.id == name })
+        try card.savePlaylist(list, paths: state.songs.map(\.path))
+        try card.renameSong(loose, to: "Renamed")
+        let renamed = try XCTUnwrap(card.snapshot().songs.first { $0.artist.isEmpty })
+        XCTAssertEqual(renamed.path, "/Music/Renamed.mp3")
+        XCTAssertEqual(Set(try card.snapshot().playlists[0].songs), ["/Music/Renamed.mp3", "/Music/Laufey/Valentine.mp3"])
+        try card.deleteSong(renamed)
+        XCTAssertEqual(try card.snapshot().songs.map(\.path), ["/Music/Laufey/Valentine.mp3"])
+        XCTAssertEqual(try card.snapshot().playlists[0].songs, ["/Music/Laufey/Valentine.mp3"])
+    }
+
     func testSettingsAndContrast() throws {
         let card = try fakeCard()
         let initial = try card.snapshot()

@@ -31,11 +31,94 @@ int main(int argc, char **argv) {
     files.clear();
     {
         lv_obj_t *c = openApp(games::kCardsApp);
-        expect(shows("No decks yet. Make one in the Mac app, then plug in the player."), "empty page text");
+        expect(shows("No decks yet. Make one here or in the Mac app."), "empty page text");
         expect(!games::kCardsApp.back(), "back leaves app from empty list");
         shot("01_empty");
         closeApp(games::kCardsApp, c);
     }
+
+    files.clear();
+    {
+        const char *const deckFile = "/Player/cards/Bio 1.txt";
+        lv_obj_t *c = openApp(games::kCardsApp);
+        expect(tapText("New deck"), "start a new deck");
+        run(40);
+        shot("10_new_deck");
+        expect(tapText("Create") && shows("Enter a deck name."), "blank deck name refused");
+        keys({"B", "i", "o", "space", "123", "1"});
+        shot("11_deck_name");
+        expect(tapText("Create"), "create the deck");
+        run(40);
+        expect(files.count(deckFile) == 1 && files[deckFile].empty(), "new deck file is empty");
+        expect(shows("This deck has no cards."), "new deck opens");
+        shot("12_new_deck_page");
+
+        expect(tapText("Add card"), "add the first card");
+        run(40);
+        expect(tapText("Next") && shows("Front cannot be blank."), "blank front refused");
+        keys({"D", "n", "a", "space", "123", "π", "×", "÷", "²"});
+        shot("13_symbols");
+        keys({"abc", LV_SYMBOL_UP, "Q", LV_SYMBOL_NEW_LINE, "o", "k", LV_SYMBOL_BACKSPACE});
+        shot("14_front");
+        expect(tapText("Next"), "go to the back");
+        run(40);
+        keys({"A"});
+        expect(games::kCardsApp.back(), "back returns to the front");
+        run(40);
+        expect(games::kCardsApp.back(), "back returns to the deck");
+        run(40);
+        expect(files[deckFile].empty(), "leaving the editor writes nothing");
+        expect(tapText("Add card"), "reopen the draft");
+        run(40);
+        expect(tapText("Next"), "draft front kept");
+        run(40);
+        shot("15_back");
+
+        auto write = games::host.writeFile;
+        games::host.writeFile = [](const char *, const std::string &) { return false; };
+        expect(tapText("Save") && shows("Could not save. Try again."), "failed write reported");
+        shot("16_save_failed");
+        games::host.writeFile = write;
+        expect(tapText("Save"), "save again");
+        run(40);
+        expect(files[deckFile] == "Dna π×÷²Q\\no\tA\n", "card saved once, text kept after the failure");
+        expect(shows("1 card, 0 known"), "deck page counts the new card");
+        shot("17_deck_with_card");
+
+        files[deckFile] += "From the Mac\tYes\n";
+        expect(tapText("Add card"), "add a second card");
+        run(40);
+        keys({"T"});
+        expect(tapText("Next"), "second card back");
+        run(40);
+        keys({"U"});
+        closeApp(games::kCardsApp, c);
+        expect(files[deckFile] == "Dna π×÷²Q\\no\tA\nFrom the Mac\tYes\nT\tU\n", "closing mid-card saves it and keeps the rest");
+
+        c = openApp(games::kCardsApp);
+        expect(shows("3 cards, 0 known"), "list counts all cards");
+        expect(tapText("New deck"), "start a clashing deck");
+        run(40);
+        keys({"B", LV_SYMBOL_UP, "I", "o", "space", "123", "1"});
+        expect(tapText("Create") && shows("That name is taken."), "same name in other capitals refused");
+        closeApp(games::kCardsApp, c);
+    }
+
+    {
+        const size_t before = heapUsed();
+        size_t peak = before;
+        for (int i = 0; i < 20; ++i) {
+            lv_obj_t *c = openApp(games::kCardsApp);
+            tapText("New deck");
+            run(30);
+            key("X");
+            if (heapUsed() > peak) peak = heapUsed();
+            closeApp(games::kCardsApp, c);
+        }
+        printf("heap editor before=%zu after=%zu peak=%zu\n", before, heapUsed(), peak);
+        expect(heapUsed() <= before, "no memory leak closing the editor");
+    }
+    files.clear();
 
     const std::string longBack =
         "In any right triangle, the square of the hypotenuse equals the sum of the squares of the legs: "

@@ -12,9 +12,10 @@
 | Seek | Drag the bar on Now Playing. Lengths come from each song's Xing header |
 | Playing | Next song starts by itself. Shuffle is saved. A song that fails to open is skipped, 3 in a row at most |
 | Library | Up to 512 songs (was 128), title + artist rows. The artist is the folder name, or the part before " - " |
+| Search | Songs tab, magnifier button: matches title or artist, ignores capitals, accents and apostrophes |
 | Playlists | `.m3u8` files in `/Playlists` on the card show up in the Songs tab |
 | Settings & Apps | `/Player/settings.txt` (from the Mac app) controls theme colours, the queue, a Delete song option (both off unless switched on there), and which games and school apps show in Apps. See [APP-CONTRACT.md](APP-CONTRACT.md) |
-| School apps | Flashcards (decks from the Mac app), Geometry (solves and draws, exact answers like 5√3), Units, Moles and Atoms (ported from the TI-84 Evo apps). Screens: [docs/school](docs/school) |
+| School apps | Flashcards (decks from the Mac app or typed on the player), Geometry (solves and draws, exact answers like 5√3), Units, Moles and Atoms (ported from the TI-84 Evo apps). Screens: [docs/school](docs/school) |
 | USB drive | Cancel closes the screen without a restart. "Added music" restarts to load new music, or says "No music was added". Ejecting on the computer still restarts by itself |
 | Earbuds volume | Earbuds build starts at 58% volume the first time, then remembers her level |
 | Card updates | `/Player/update.bin` + `/Player/update.txt`, SHA-256 checked, written to a spare slot; goes back to the old version if the new one does not start |

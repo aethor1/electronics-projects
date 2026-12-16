@@ -31,10 +31,12 @@ background:#294766;color:var(--ink);font-size:16px;font-weight:600}small{display
 const q=document.getElementById('q'),free=document.getElementById('free');let queue=[],busy=false;
 function status(){fetch('/api/status').then(r=>r.json()).then(s=>{free.textContent=(s.freeBytes/1e9).toFixed(2)+' GB free on the player'}).catch(()=>{})}
 status();
-document.getElementById('f').onchange=e=>{for(const file of e.target.files){if(!/\.mp3$/i.test(file.name))continue;
+document.getElementById('f').onchange=e=>{for(const file of e.target.files){
 const row=document.createElement('div');row.className='row';
 row.innerHTML='<div class="name"></div><div class="st">Waiting&hellip;</div><div class="bar"><i></i></div>';
-row.firstChild.textContent=file.name;q.appendChild(row);q.hidden=false;queue.push({file,row,tries:0})}
+row.firstChild.textContent=file.name;q.appendChild(row);q.hidden=false;
+if(/\.mp3$/i.test(file.name))queue.push({file,row,tries:0});
+else{row.children[1].className='st bad';row.children[1].textContent='Not an MP3, so it was not added'}}
 e.target.value='';next()};
 function next(){if(busy||!queue.length)return;busy=true;send(queue.shift())}
 function send(job){const st=job.row.children[1],bar=job.row.children[2].firstChild,x=new XMLHttpRequest();

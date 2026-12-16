@@ -7,20 +7,21 @@ import UniformTypeIdentifiers
 enum Page: String, CaseIterable, Identifiable {
     case playlists = "Playlists"
     case songs = "Songs"
+    case youtube = "YouTube to MP3"
     case flashcards = "Flashcards"
     case player = "Player"
     case updates = "Updates"
-    case findMusic = "Find music"
 
     var id: Self { self }
+    var needsPlayer: Bool { self != .youtube && self != .updates }
     var icon: String {
         switch self {
         case .playlists: return "music.note.list"
         case .songs: return "music.note"
+        case .youtube: return "play.rectangle.fill"
         case .flashcards: return "rectangle.on.rectangle"
         case .player: return "ipod"
         case .updates: return "arrow.down.circle"
-        case .findMusic: return "magnifyingglass"
         }
     }
 }
@@ -29,68 +30,134 @@ enum Page: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @ObservedObject var model: PlayerModel
     @State var page: Page = .playlists
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.controlActiveState) private var activeState
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            VStack(alignment: .leading, spacing: 16) {
-                Text(page.rawValue).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                if page != .updates && page != .findMusic && model.data == nil {
-                    disconnected
-                } else {
-                    currentPage
+        VStack(spacing: 0) {
+            if model.card == nil && page.needsPlayer {
+                ConnectionGuide { page = .youtube }
+            } else if model.data == nil && page.needsPlayer {
+                VStack(spacing: 14) {
+                    Label("Couldn’t read the player", systemImage: "externaldrive.badge.exclamationmark")
+                        .font(.title2.bold())
+                    HStack {
+                        Button("Eject") { model.eject() }
+                        Button("Try Again") { model.reload() }.buttonStyle(.borderedProminent)
+                    }
+                    .disabled(model.busy != nil)
                 }
-                feedback
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HStack(spacing: 0) {
+                    sidebar
+                    Divider()
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageHeading(page: page)
+                        currentPage
+                            .padding(.horizontal, 26)
+                            .padding(.vertical, 16)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if model.busy != nil || model.problem != nil || model.status != nil {
+                Divider()
+                feedback
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+            }
         }
-        .onAppear {
-            model.refreshConnection()
-            if page == .updates && !model.checkedUpdates { model.checkUpdates() }
-        }
+        .tint(scheme == .dark ? Color(red: 0.76, green: 0.65, blue: 1) : .grape)
+        .onAppear { model.refreshConnection() }
         .onReceive(timer) { _ in model.refreshConnection() }
+        .onChange(of: model.card) { card in
+            if card == nil && page.needsPlayer { page = .playlists }
+        }
         .onChange(of: page) { newPage in
             if newPage == .updates && !model.checkedUpdates { model.checkUpdates() }
         }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("MP3 Player")
-                .font(.headline)
-                .padding(.bottom, 10)
-            ForEach(Page.allCases) { item in
-                Button { page = item } label: {
-                    Label(item.rawValue, systemImage: item.icon)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 8)
-                        .background(page == item ? Color.accentColor.opacity(0.18) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 7))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(page == item ? .isSelected : [])
-            }
-            Spacer()
-            Divider()
-            Label(model.card == nil ? "Player disconnected" : "Player connected",
-                  systemImage: model.card == nil ? "externaldrive.badge.xmark" : "externaldrive.fill")
-                .font(.caption.weight(.medium))
-            if model.card != nil {
-                HStack {
-                    Button("Eject") { model.eject() }.keyboardShortcut("e", modifiers: .command)
-                    Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
-                        .help("Refresh player")
-                        .accessibilityLabel("Refresh player")
-                }
-                .disabled(model.busy != nil)
-            }
+    private func navigationRow(_ item: Page) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: item.icon)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(item.color, in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            Text(item.rawValue)
+                .font(.system(size: 14, weight: item == page ? .bold : .medium, design: .rounded))
+                .foregroundStyle(activeState == .inactive ? Color(nsColor: .labelColor) : .primary)
         }
-        .padding(16)
-        .frame(width: 182)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 5)
+        .tag(item)
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Equalizer()
+                Text("MP3 Player").font(.system(size: 18, weight: .heavy, design: .rounded))
+            }
+            .padding(.top, 23)
+            .padding(.bottom, 9)
+            List(selection: Binding<Page?>(get: { page }, set: { if let value = $0 { page = value } })) {
+                Section {
+                    ForEach([Page.playlists, .songs, .youtube, .flashcards]) { item in
+                        navigationRow(item)
+                    }
+                } header: {
+                    Text("Library").foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                }
+                Section {
+                    ForEach([Page.player, .updates]) { item in
+                        navigationRow(item)
+                    }
+                } header: {
+                    Text("Device").foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                }
+            }
+            .listStyle(.sidebar)
+            .padding(.top, 10)
+            AppearancePicker()
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(12)
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Circle().fill(model.card == nil ? Color.secondary : .lagoon).frame(width: 9, height: 9)
+                    Text(model.card == nil ? "Not connected" : "Connected").font(.headline)
+                }
+                if let data = model.data {
+                    Text("\(data.songs.count) of \(data.info.maxSongs) songs")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if model.card == nil {
+                    Button("How to Connect") { page = .playlists }
+                } else {
+                    HStack {
+                        Button { model.eject() } label: {
+                            Label("Eject", systemImage: "eject.fill").frame(maxWidth: .infinity)
+                        }
+                        .help("Eject before unplugging the player")
+                        .keyboardShortcut("e", modifiers: .command)
+                        Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                            .help("Refresh player")
+                            .accessibilityLabel("Refresh player")
+                            .keyboardShortcut("r", modifiers: .command)
+                    }
+                    .disabled(model.busy != nil)
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 202)
         .background(.regularMaterial)
     }
 
@@ -98,28 +165,15 @@ struct ContentView: View {
         switch page {
         case .playlists: PlaylistsPage(model: model)
         case .songs: SongsPage(model: model)
+        case .youtube: YouTubePage(model: model, converter: model.converter)
         case .flashcards: FlashcardsPage(model: model)
         case .player:
             if let data = model.data {
                 PlayerPage(model: model, data: data)
                     .id((model.card?.root.path ?? "") + "\n" + data.settings.text())
             }
-        case .updates: UpdatesPage(model: model)
-        case .findMusic: FindMusicPage()
+        case .updates: UpdatesPage(model: model, converter: model.converter)
         }
-    }
-
-    private var disconnected: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "cable.connector").font(.system(size: 32)).foregroundStyle(.secondary)
-            Text(model.card == nil ? "Connect your player" : "Could not read the player").font(.title2.bold())
-            if model.card == nil {
-                Text("Plug the player into your Mac, then choose Add > USB drive on the player.")
-            } else {
-                Button("Try Again") { model.reload() }
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .center)
     }
 
     @ViewBuilder private var feedback: some View {
@@ -140,18 +194,6 @@ struct ContentView: View {
             Label(status, systemImage: "checkmark.circle")
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-@MainActor
-struct FindMusicPage: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: "music.note").font(.system(size: 32)).foregroundStyle(.secondary)
-            Text("Find music is coming later.").font(.title2.weight(.semibold))
-            Text("To add MP3s you already have, go to Songs.").foregroundStyle(.secondary)
-        }
-        .frame(maxHeight: .infinity, alignment: .center)
     }
 }
 
@@ -215,7 +257,7 @@ struct SongsPage: View {
         let results = songs.filter {
             query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.artist.localizedCaseInsensitiveContains(query)
         }
-        return Dictionary(grouping: results, by: \.artist).sorted {
+        return Dictionary(grouping: results, by: \.artistLabel).sorted {
             $0.key.localizedStandardCompare($1.key) == .orderedAscending
         }
     }
@@ -226,13 +268,22 @@ struct SongsPage: View {
                 TextField("Search songs or artists", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Search songs or artists")
-                Button("Import MP3s…", action: pickFiles).disabled(!model.canEdit)
+                Button(action: pickFiles) { Label("Import MP3s…", systemImage: "plus") }
+                    .buttonStyle(PrimaryAction())
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(!model.canEdit)
             }
             if grouped.isEmpty {
-                Spacer()
-                Text(query.isEmpty ? "Drop MP3s here or choose Import MP3s." : "No songs match your search.")
-                    .foregroundStyle(.secondary)
-                Spacer()
+                VStack(spacing: 10) {
+                    Image(systemName: query.isEmpty ? "music.note" : "magnifyingglass").font(.largeTitle)
+                    Text(query.isEmpty ? "Add your first song" : "No matching songs").font(.title2.bold())
+                    if query.isEmpty {
+                        Text("Drop MP3s here or click Import MP3s above.").foregroundStyle(.secondary)
+                    } else {
+                        Button("Clear Search") { query = "" }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach(grouped, id: \.key) { group in
@@ -242,10 +293,12 @@ struct SongsPage: View {
                     }
                 }
                 .listStyle(.inset)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            Text("Drop MP3 files from Finder to add them to the player.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if !grouped.isEmpty {
+                Text("You can also drag MP3 files here from Finder.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(targeted ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
@@ -309,14 +362,15 @@ struct SongsPage: View {
 @MainActor
 struct UpdatesPage: View {
     @ObservedObject var model: PlayerModel
+    @ObservedObject var converter: YouTubeConverter
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 if let version = model.release?.version {
                     Text("Latest release: \(version.description)")
-                } else if model.checkedUpdates {
-                    Text("No updates available")
+                } else if !model.checkedUpdates {
+                    Text("Check GitHub for new versions.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Check for Updates") { model.checkUpdates() }.disabled(model.busy != nil)
@@ -327,10 +381,15 @@ struct UpdatesPage: View {
                         Text("Mac app").font(.headline)
                         Text("Installed version: \(ReleaseService.installedVersion?.description ?? "Unknown")")
                             .foregroundStyle(.secondary)
+                        if model.hasAppUpdate && converter.busy {
+                            Text("Wait for the MP3 to finish before updating.").foregroundStyle(.secondary)
+                        } else if model.hasAppUpdate && !model.deckDrafts.isEmpty {
+                            Text("Save or discard your flashcard edits first.").foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     Button("Update Mac App") { model.updateApp() }
-                        .disabled(!model.hasAppUpdate || model.busy != nil)
+                        .disabled(!model.hasAppUpdate || model.busy != nil || converter.busy || !model.deckDrafts.isEmpty)
                 }.padding(8)
             }
             GroupBox {
@@ -356,7 +415,7 @@ struct UpdatesPage: View {
 
     private var firmwareSummary: String {
         guard model.card != nil else { return "Plug in the player and choose Add > USB drive." }
-        guard let version = model.data?.info.version else { return "Update needed." }
+        guard let version = model.data?.info.version else { return "Installed version unknown" }
         return "Installed version: \(version.description)"
     }
 }
