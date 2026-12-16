@@ -1,6 +1,6 @@
 # Waveshare touchscreen MP3 player
 
-**Downloads:** get the Mac app and the player firmware (`firmware.bin`) from [Releases](https://github.com/aethor1/electronics-projects/releases). Version 1.0.0 has no DMG; later releases do.
+**Downloads:** get the Mac app and the player firmware (`firmware.bin`) from [Releases](https://github.com/aethor1/electronics-projects/releases).
 
 **Where the project stands (done / have / need / to do):** [PROJECT-STATUS.md](PROJECT-STATUS.md)
 

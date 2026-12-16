@@ -6,6 +6,11 @@
 | **Get the player's firmware** | **`firmware.bin`**: this is the actual firmware, version {version} |
 | Nothing here | `firmware.txt`, `MP3-Player.zip` and `Send-to-MP3-Player.zip` are for the app's own updater. Leave them alone. |
 
+## What's new in 1.1.0
+
+- **Player:** search songs by title or artist, make flashcards on the player, centered play button.
+- **Mac app:** new look with light and dark modes, YouTube to MP3, artist playlists, playlist covers, and songs added over Wi-Fi now show up.
+
 ## Install the Mac app (macOS 13 or newer)
 
 1. Open `MP3-Player.dmg` and drag **MP3 Player** onto **Applications**.

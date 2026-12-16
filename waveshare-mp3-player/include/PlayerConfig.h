@@ -12,7 +12,7 @@
 #endif
 
 namespace player {
-constexpr char kFirmwareVersion[] = "1.0.0";
+constexpr char kFirmwareVersion[] = "1.1.0";
 constexpr uint8_t kBrightness = 50;
 constexpr uint8_t kDimBrightness = 12;
 constexpr uint32_t kDimAfterMs = 15000;

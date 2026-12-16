@@ -1,6 +1,6 @@
 # MP3 Player
 
-**Install on macOS 13 or newer.** Open `MP3-Player.dmg` and drag **MP3 Player** onto Applications. If macOS blocks the first launch, go to **System Settings > Privacy & Security** and click **Open Anyway**. The [1.0.0 release](https://github.com/aethor1/electronics-projects/releases/tag/mp3-v1.0.0) still has the old app. Until the next release, download the Mac workflow’s build artifact.
+**Install on macOS 13 or newer.** Open `MP3-Player.dmg` and drag **MP3 Player** onto Applications. If macOS blocks the first launch, go to **System Settings > Privacy & Security** and click **Open Anyway**.
 
 **Connect.** Plug the player into your Mac with a USB-C data cable. Wake the screen and tap **Add → USB drive**. Leave that screen open and allow removable-volume access if prompted. The app opens your library automatically. The guide uses screenshots rendered from the same firmware UI as the player.
 
