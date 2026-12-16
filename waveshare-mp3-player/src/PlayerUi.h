@@ -22,6 +22,7 @@ struct Actions {
     void (*volume)(uint8_t level);
     void (*segment)(Segment segment);
     void (*back)();
+    void (*search)(const char *query);
     void (*describeItem)(size_t index, std::string &title, std::string &detail);
     void (*openItem)(size_t index);
     void (*itemMenu)(size_t index);
@@ -49,6 +50,7 @@ struct LibraryView {
     size_t count = 0;
     int current = -1;
     bool menus = true, playlists = false, queue = false;
+    bool searching = false, searchable = false;
     const char *empty = "", *footer = "";
 };
 
@@ -74,6 +76,7 @@ void setNowPlaying(const NowPlaying &now);
 void setMessage(const char *text);
 void setVolume(uint8_t level);
 void setLibrary(const LibraryView &view, bool toTop);
+void setSearchText(const char *text);
 void setStorage(const StorageInfo &info);
 void setBattery(const BatteryInfo &info);
 void setAddHint(const char *text);

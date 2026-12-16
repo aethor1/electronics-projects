@@ -3,8 +3,7 @@
 #include <string.h>
 #include "BatteryCore.h"
 #include "TransferCore.h"
-
-extern "C" { extern const lv_font_t school_font_16; }
+#include "school/Kit.h"
 
 namespace ui {
 
@@ -18,6 +17,7 @@ const uint32_t &kLcd = theme.card, &kLcdMid = theme.cardMid, &kLcdDim = theme.ca
 const uint32_t &kAccent = theme.accent, &kAccentDown = theme.accentDown, &kDanger = theme.danger;
 constexpr int kW = 240, kH = 320, kHeaderH = 26, kNavY = 272, kNavW = kW / kTabCount;
 constexpr int kListY = 40, kListH = 190, kRowH = 44, kRowPool = 6;
+constexpr int kKeyboardH = 156, kSearchListH = kH - kKeyboardH - kHeaderH - kListY;
 constexpr uint32_t kSeekHoldMs = 500, kListStillMs = 80;
 constexpr int kTapSlopPx = 12;
 
@@ -26,6 +26,8 @@ lv_obj_t *header, *headerBattery, *pages[kTabCount], *navPills[kTabCount], *navI
 lv_obj_t *lcdState, *lcdTrack, *titleLabel, *artistLabel, *seekSlider, *elapsedLabel, *remainLabel, *playIcon, *shuffleButton, *shuffleIcon;
 lv_obj_t *volumeSlider, *volumeValue;
 lv_obj_t *segments[3], *segmentTexts[3], *backButton, *nestedTitle, *list, *listSpacer, *listEmpty, *listFooter;
+lv_obj_t *searchButton, *searchField, *searchClip, *searchLabel, *searchCursor, *keyboardBox;
+school::Keypad keypad;
 lv_obj_t *batteryPercent, *batteryState, *batteryBar, *batteryTime;
 lv_obj_t *freeLabel, *storageBar, *usedLabel, *songsLabel, *addHint;
 lv_obj_t *sheet, *appGrids[2], *appTabs[2], *appTabTexts[2], *appPage, *appTitle;
@@ -34,17 +36,29 @@ struct Row { lv_obj_t *box, *title, *detail, *menu; int index; };
 Row rows[kRowPool];
 LibraryView library;
 Tab current = kPlayer;
-bool wifiPage, userPickedQr, seeking, seekHeld;
+bool wifiPage, userPickedQr, seeking, seekHeld, keyboardVisible, digitKeys;
 uint32_t listMovedAt;
 lv_point_t pressedAt;
 bool pressStoppedList;
 uint32_t seekReleasedAt, shownDurationMs;
-std::string wifiSsid, wifiPassword, wifiUrl, nestedName, sheetTitle, sheetDetail;
+std::string wifiSsid, wifiPassword, wifiUrl, nestedName, sheetTitle, sheetDetail, searchQuery;
 
 const char *const kTitles[] = {"NOW PLAYING", "LIBRARY", "APPS", "ADD MUSIC", "INFO"};
 const char *const kNavIcons[] = {LV_SYMBOL_AUDIO, LV_SYMBOL_LIST, "", LV_SYMBOL_DOWNLOAD, LV_SYMBOL_SETTINGS};
 const char *const kNavTexts[] = {"PLAY", "SONGS", "APPS", "ADD", "INFO"};
 const char *const kSegments[] = {"Songs", "Playlists", "Queue"};
+const char *const kLetterKeys[] = {
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n",
+    "123", "z", "x", "c", "v", "b", "n", "m", LV_SYMBOL_BACKSPACE, "\n",
+    "space", "Done", ""
+};
+const char *const kDigitKeys[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
+    "-", "&", "'", "!", "?", ".", LV_SYMBOL_BACKSPACE, "\n",
+    "abc", "space", "Done", ""
+};
+const char *const kSearchPrimary[] = {"Done", ""};
 
 lv_color_t hex(uint32_t c) { return lv_color_hex(c); }
 void setText(lv_obj_t *label, const char *text) {
@@ -271,8 +285,60 @@ bool cleanTap() {
     return !pressStoppedList && LV_ABS(now.x - pressedAt.x) <= kTapSlopPx && LV_ABS(now.y - pressedAt.y) <= kTapSlopPx;
 }
 Row &rowOf(lv_event_t *e) { return *static_cast<Row *>(lv_event_get_user_data(e)); }
+void updateSearchField() {
+    if (searchQuery.empty()) {
+        setText(searchLabel, "Search songs");
+        lv_obj_set_style_text_color(searchLabel, hex(kMuted), 0);
+        lv_obj_set_x(searchLabel, 0);
+        setHidden(searchCursor, true);
+        return;
+    }
+    setText(searchLabel, searchQuery.c_str());
+    lv_obj_set_style_text_color(searchLabel, hex(kInk), 0);
+    lv_point_t size;
+    lv_txt_get_size(&size, searchQuery.c_str(), &school_font_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    constexpr int kInnerW = 158, kCursorW = 2, kGap = 2;
+    const int end = size.x + kGap + kCursorW;
+    if (end > kInnerW) {
+        lv_obj_set_x(searchLabel, kInnerW - end);
+        lv_obj_set_x(searchCursor, kInnerW - kCursorW);
+    } else {
+        lv_obj_set_x(searchLabel, 0);
+        lv_obj_set_x(searchCursor, size.x + kGap);
+    }
+    setHidden(searchCursor, false);
+}
+void setKeyboardVisible(bool visible) {
+    if (keyboardVisible == visible) return;
+    keyboardVisible = visible;
+    setHidden(keyboardBox, !visible);
+    const int listH = visible ? kSearchListH : kListH;
+    lv_obj_set_height(list, listH);
+    lv_obj_set_y(listEmpty, visible ? 70 : kListY + 50);
+    const int height = int(library.count) * kRowH;
+    const int most = LV_MAX(0, height - listH);
+    const int y = LV_CLAMP(0, int(lv_obj_get_scroll_y(list)), most);
+    lv_obj_update_layout(list);
+    lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
+    refreshRows(true);
+}
+void applyLetterWidths() {
+    lv_obj_t *matrix = lv_obj_get_child(keyboardBox, 0);
+    lv_btnmatrix_set_btn_width(matrix, 19, 3);
+    for (uint16_t id = 20; id <= 27; ++id) lv_btnmatrix_set_btn_width(matrix, id, 2);
+}
+void searchKeyPressed(const char *key) {
+    if (!strcmp(key, "Done")) { setKeyboardVisible(false); return; }
+    if (!strcmp(key, "123")) { digitKeys = true; keypad.change(kDigitKeys, kSearchPrimary); return; }
+    if (!strcmp(key, "abc")) { digitKeys = false; keypad.change(kLetterKeys, kSearchPrimary); applyLetterWidths(); return; }
+    const char *insert = !strcmp(key, "space") ? " " : key;
+    const std::string before = searchQuery;
+    if (!school::editText(searchQuery, insert, 24) || searchQuery == before) return;
+    updateSearchField();
+    if (act.search) act.search(searchQuery.c_str());
+}
 void createLibrary(lv_obj_t *p) {
-    static const int kX[] = {8, 78, 162}, kWidths[] = {64, 78, 70};
+    static const int kX[] = {8, 64, 140}, kWidths[] = {52, 72, 56};
     for (int i = 0; i < 3; ++i) {
         segments[i] = button(p, kX[i], 7, kWidths[i], 26, kPanel, kPanelHi, 13, nullptr);
         lv_obj_add_event_cb(segments[i], [](lv_event_t *e) {
@@ -280,9 +346,49 @@ void createLibrary(lv_obj_t *p) {
         }, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
         segmentTexts[i] = centeredText(segments[i], kSegments[i], &lv_font_montserrat_14, kMuted);
     }
+    searchButton = button(p, 204, 7, 28, 26, kPanelHi, kLine, 13, [](lv_event_t *) { if (act.search) act.search(""); });
+    lv_obj_set_ext_click_area(searchButton, 5);
+    lv_obj_t *ring = lv_obj_create(searchButton);
+    lv_obj_remove_style_all(ring);
+    lv_obj_set_pos(ring, 7, 6);
+    lv_obj_set_size(ring, 10, 10);
+    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(ring, 2, 0);
+    lv_obj_set_style_border_color(ring, hex(kInk), 0);
+    lv_obj_set_style_border_opa(ring, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(ring, LV_OBJ_FLAG_SCROLLABLE);
+    static const lv_point_t kHandle[] = {{15, 14}, {20, 19}};
+    lv_obj_t *handle = lv_line_create(searchButton);
+    lv_line_set_points(handle, kHandle, 2);
+    lv_obj_set_style_line_width(handle, 2, 0);
+    lv_obj_set_style_line_color(handle, hex(kInk), 0);
+    lv_obj_set_style_line_rounded(handle, true, 0);
+    lv_obj_clear_flag(handle, LV_OBJ_FLAG_CLICKABLE);
     backButton = button(p, 8, 7, 44, 26, kPanelHi, kLine, 13, [](lv_event_t *) { if (act.back) act.back(); });
     centeredText(backButton, LV_SYMBOL_LEFT, &lv_font_montserrat_14, kInk);
     nestedTitle = oneLine(p, "", &lv_font_montserrat_16, kInk, 62, 11, 170);
+    searchField = button(p, 58, 5, 174, 30, kPanel, kPanelHi, 10, [](lv_event_t *) { setKeyboardVisible(true); });
+    lv_obj_set_style_border_width(searchField, 1, 0);
+    lv_obj_set_style_border_color(searchField, hex(kAccent), 0);
+    lv_obj_set_style_border_opa(searchField, LV_OPA_COVER, 0);
+    searchClip = lv_obj_create(searchField);
+    lv_obj_remove_style_all(searchClip);
+    lv_obj_set_pos(searchClip, 7, 0);
+    lv_obj_set_size(searchClip, 158, 28);
+    lv_obj_clear_flag(searchClip, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(searchClip, LV_OBJ_FLAG_SCROLLABLE);
+    searchLabel = lv_label_create(searchClip);
+    lv_label_set_long_mode(searchLabel, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(searchLabel, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_font(searchLabel, &school_font_16, 0);
+    lv_obj_set_y(searchLabel, (28 - school_font_16.line_height) / 2);
+    lv_obj_clear_flag(searchLabel, LV_OBJ_FLAG_CLICKABLE);
+    searchCursor = box(searchClip, 0, 5, 2, 18, kHi, 1);
+    lv_obj_clear_flag(searchCursor, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(searchField, LV_OBJ_FLAG_HIDDEN);
+    updateSearchField();
     list = lv_obj_create(p);
     lv_obj_remove_style_all(list);
     lv_obj_set_pos(list, 0, kListY);
@@ -454,11 +560,21 @@ void create(const Actions &actions, bool usbSupported, uint8_t volume) {
     createApps(pages[kApps]);
     createAdd(pages[kAdd], usbSupported);
     createInfo(pages[kInfo]);
+    keyboardBox = box(lv_scr_act(), 0, kH - kKeyboardH, kW, kKeyboardH, kBody, 0);
+    lv_obj_add_flag(keyboardBox, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(keyboardBox, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    keypad.open(keyboardBox, kLetterKeys, searchKeyPressed, kSearchPrimary, kKeyboardH);
+    applyLetterWidths();
+    lv_obj_t *matrix = lv_obj_get_child(keyboardBox, 0);
+    lv_obj_set_pos(matrix, 0, 0);
+    lv_obj_clear_flag(matrix, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(keyboardBox, LV_OBJ_FLAG_HIDDEN);
     showTab(kPlayer);
 }
 
 void showTab(Tab tab) {
     if (tab >= kTabCount) return;
+    if (tab != kLibrary) setKeyboardVisible(false);
     current = tab;
     for (int i = 0; i < kTabCount; ++i) {
         const bool on = i == tab;
@@ -509,17 +625,30 @@ void setVolume(uint8_t level) {
 
 void setLibrary(const LibraryView &view, bool toTop) {
     const bool moved = view.current != library.current;
+    const bool wasSearching = library.searching;
     library = view;
     nestedName = view.nested ? view.nested : "";
+    if (!wasSearching && view.searching) {
+        searchQuery.clear();
+        if (digitKeys) { digitKeys = false; keypad.change(kLetterKeys, kSearchPrimary); applyLetterWidths(); }
+        updateSearchField();
+        setKeyboardVisible(true);
+    } else if (wasSearching && !view.searching) {
+        searchQuery.clear();
+        updateSearchField();
+        setKeyboardVisible(false);
+    }
     const bool tabs = view.playlists || view.queue;
     for (int i = 0; i < 3; ++i) {
         const bool on = i == view.segment;
-        setHidden(segments[i], view.nested || !tabs || (i == kPlaylists && !view.playlists) || (i == kQueue && !view.queue));
+        setHidden(segments[i], view.nested || view.searching || !tabs || (i == kPlaylists && !view.playlists) || (i == kQueue && !view.queue));
         lv_obj_set_style_bg_color(segments[i], hex(on ? kAccent : kPanel), 0);
         lv_obj_set_style_text_color(segmentTexts[i], hex(on ? kInk : kMuted), 0);
     }
-    setHidden(backButton, !view.nested);
-    setHidden(nestedTitle, !view.nested && tabs);
+    setHidden(searchButton, view.nested || view.searching || !view.searchable);
+    setHidden(searchField, !view.searching);
+    setHidden(backButton, !view.nested && !view.searching);
+    setHidden(nestedTitle, view.searching || (!view.nested && tabs));
     setText(nestedTitle, view.nested ? nestedName.c_str() : "All songs");
     lv_obj_set_x(nestedTitle, view.nested ? 62 : 12);
     setText(listEmpty, view.count ? "" : view.empty);
@@ -528,14 +657,20 @@ void setLibrary(const LibraryView &view, bool toTop) {
     library.nested = nullptr;
     const int height = int(view.count) * kRowH;
     lv_obj_set_y(listSpacer, height > 0 ? height - 1 : 0);
-    const int most = LV_MAX(0, height - kListH);
+    const int listH = keyboardVisible ? kSearchListH : kListH;
+    const int most = LV_MAX(0, height - listH);
     int y = toTop ? 0 : int(lv_obj_get_scroll_y(list));
-    if (view.current >= 0 && (toTop || (moved && current != kLibrary))) y = view.current * kRowH - kRowH;
+    if (!view.searching && view.current >= 0 && (toTop || (moved && current != kLibrary))) y = view.current * kRowH - kRowH;
     y = LV_CLAMP(0, y, most);
     for (Row &row : rows) row.index = -1;
     lv_obj_update_layout(list);
     lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
     refreshRows(true);
+}
+void setSearchText(const char *text) {
+    searchQuery = text ? text : "";
+    if (searchQuery.size() > 24) searchQuery.resize(24);
+    updateSearchField();
 }
 
 void setStorage(const StorageInfo &info) {

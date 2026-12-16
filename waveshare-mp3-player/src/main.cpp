@@ -16,6 +16,7 @@
 #include "PlayerCore.h"
 #include "PlayerUi.h"
 #include "Power.h"
+#include "SearchCore.h"
 #include "SettingsCore.h"
 #include "TouchCore.h"
 #include "TransferCore.h"
@@ -209,6 +210,9 @@ static std::vector<Playlist> playlists;
 static int playingPlaylist=-1, openPlaylist=-1;
 static std::vector<uint16_t> queued;
 static ui::Segment segment=ui::kSongs;
+static bool searching;
+static std::string searchQuery;
+static std::vector<uint16_t> searchHits;
 static size_t menuTrack=SIZE_MAX, menuRow;
 static uint32_t seenEnds, seenFails, failStreak;
 static bool startedPaused;
@@ -342,6 +346,7 @@ static int rowTrack(size_t index) {
         const auto &songs=playlists[openPlaylist].songs;
         return index<songs.size() ? songs[index] : -1;
     }
+    if(searching) return index<searchHits.size() ? searchHits[index] : -1;
     return index<tracks.size() ? int(index) : -1;
 }
 static void describeItem(size_t index,std::string &title,std::string &detail) {
@@ -367,7 +372,8 @@ static void openItem(size_t index) {
     const int track=rowTrack(index);
     if(track<0) return;
     if(segment==ui::kQueue) { queued.erase(queued.begin()+index); playingQueued=true; }
-    else setSource(segment==ui::kPlaylists ? openPlaylist : -1,index);
+    else setSource(segment==ui::kPlaylists ? openPlaylist : -1,segment==ui::kPlaylists ? index : size_t(track));
+    searching=false; searchQuery.clear();
     startTrack(track);
     ui::showTab(ui::kPlayer);
 }
@@ -430,11 +436,19 @@ static void menuAction(ui::MenuAction action) {
     populateBrowser();
 }
 static void populateBrowser(bool toTop) {
+    if(searching && tracks.empty()) { searching=false; searchQuery.clear(); }
     ui::LibraryView view;
     view.segment=segment; view.queue=settings.queue; view.menus=settings.queue || settings.remove; view.playlists=!playlists.empty();
     if(booting) { view.empty="Reading microSD..."; ui::setLibrary(view,true); return; }
+    view.searching=searching; view.searchable=!tracks.empty();
     char footer[40]="";
-    if(segment==ui::kSongs) {
+    if(searching) {
+        searchHits=player::searchSongs(tracks.size(),searchQuery,[](size_t i){ return player::trackNames(tracks[i].path.c_str()); });
+        view.count=searchHits.size();
+        for(size_t i=0;i<searchHits.size();++i) if(int(searchHits[i])==selectedTrack) { view.current=int(i); break; }
+        view.empty="No songs found.";
+        snprintf(footer,sizeof(footer),"%u FOUND",unsigned(searchHits.size()));
+    } else if(segment==ui::kSongs) {
         view.count=tracks.size(); view.current=tracks.empty() ? -1 : selectedTrack;
         view.empty=sdReady ? "No songs yet.\nUse ADD to load some." : "microSD could not be mounted.";
         const bool limited=scanLimited || tracks.size()>=player::kMaxTracks;
@@ -573,8 +587,15 @@ static void createUI() {
     actions.next=[]{ userStep(1); };
     actions.shuffle=toggleShuffle;
     actions.seek=[](uint16_t permille){ seekTo(uint32_t(uint64_t(snapshot().durationMs)*permille/1000)); };
-    actions.segment=[](ui::Segment chosen){ segment=chosen; openPlaylist=-1; populateBrowser(true); };
-    actions.back=[]{ openPlaylist=-1; populateBrowser(true); };
+    actions.segment=[](ui::Segment chosen){ searching=false; searchQuery.clear(); segment=chosen; openPlaylist=-1; populateBrowser(true); };
+    actions.back=[]{ searching=false; searchQuery.clear(); openPlaylist=-1; populateBrowser(true); };
+    actions.search=[](const char *query){
+        if(booting || tracks.empty()) return;
+        lastActivity=idleSince=millis();
+        searching=true; segment=ui::kSongs; openPlaylist=-1;
+        searchQuery=query ? query : "";
+        populateBrowser(true);
+    };
     actions.describeItem=describeItem;
     actions.itemMenu=itemMenu;
     actions.menu=menuAction;
@@ -999,8 +1020,16 @@ static void serialCommand(const String &line) {
     else if(line.startsWith("volume ")) { setVolumeLevel(uint8_t(line.substring(7).toInt())); ui::setVolume(volumeLevel); }
     else if(line=="games" || line=="school") { ui::showAppGroup(line=="school"); ui::showTab(ui::kApps); }
     else if(line=="playlists" || line=="queue" || line=="songs") {
+        searching=false; searchQuery.clear();
         segment=line=="queue" ? ui::kQueue : line=="songs" ? ui::kSongs : ui::kPlaylists;
         openPlaylist=-1; populateBrowser(true); ui::showTab(ui::kLibrary);
+    }
+    else if(line=="search" || line.startsWith("search ")) {
+        if(!booting && !tracks.empty()) {
+            searching=true; segment=ui::kSongs; openPlaylist=-1;
+            searchQuery=line.length()>7 ? line.substring(7).c_str() : "";
+            populateBrowser(true); ui::showTab(ui::kLibrary); ui::setSearchText(searchQuery.c_str());
+        }
     }
     else if(line.startsWith("open ")) openItem(size_t(line.substring(5).toInt()));
     else if(line.startsWith("menu ")) itemMenu(size_t(line.substring(5).toInt()));

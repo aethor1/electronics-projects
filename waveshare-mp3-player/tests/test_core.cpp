@@ -2,6 +2,7 @@
 #include "TransferCore.h"
 #include "ButtonCore.h"
 #include "PlaybackCore.h"
+#include "SearchCore.h"
 #include "BatteryCore.h"
 #include "SettingsCore.h"
 #include "TouchCore.h"
@@ -412,8 +413,44 @@ static void testTouch() {
     check(!filter.update(x,y,0,200,out),"release is reported once");
     check(filter.update(x,y,1,UINT32_MAX-5,out) && !filter.update(x,y,0,20,out) && filter.update(x,y,0,40,out),"clock wrap");
 }
+static void testSearch() {
+    using namespace player;
+    const std::vector<TrackNames> library = {
+        {"Beyonc\xc3\xa9", "Halo"},
+        {"Dua Lipa", "Don't Start Now"},
+        {"A$AP Rocky", "Praise The Lord"},
+        {"TLC", "No Scrubs"},
+        {"Arctic Monkeys", "505"},
+        {"Chef", "Pineapple"},
+        {"Baker", "Apple Pie"},
+        {"Drake", "Hotline Bling"},
+        {"Pop", "Drake Song"},
+    };
+    auto at = [&](size_t i) -> const TrackNames & { return library[i]; };
+    auto hits = [&](const std::string &q) { return searchSongs(library.size(), q, at); };
+    check(hits("beyonce") == std::vector<uint16_t>({0}), "beyonce finds accented Beyonce");
+    check(hits("BEYONC\xc3\x89") == std::vector<uint16_t>({0}), "BEYONCE accented finds Beyonce");
+    check(hits("dont") == std::vector<uint16_t>({1}), "dont finds Don't Start Now");
+    check(hits("asap") == std::vector<uint16_t>({2}), "asap finds A$AP Rocky");
+    check(hits("tlc scrubs") == std::vector<uint16_t>({3}), "tlc scrubs finds TLC / No Scrubs");
+    check(hits("scrubs tlc") == std::vector<uint16_t>({3}), "scrubs tlc finds TLC / No Scrubs");
+    check(hits("505") == std::vector<uint16_t>({4}), "505 finds 505");
+    check(hits("zzz").empty(), "zzz finds none");
+    check(hits("apple") == std::vector<uint16_t>({6, 5}), "Apple Pie ranks before Pineapple");
+    check(hits("drake") == std::vector<uint16_t>({8, 7}), "title prefix ranks before artist match");
+    std::vector<uint16_t> all;
+    for (size_t i = 0; i < library.size(); ++i) all.push_back(uint16_t(i));
+    check(hits("") == all && hits("   ") == all && hits("!!!") == all, "empty and punctuation-only queries return all songs in order");
+    check(searchSongs(0, "a", at).empty() && searchSongs(0, "", at).empty(), "empty library");
+    std::vector<TrackNames> big(512);
+    for (size_t i = 0; i < big.size(); ++i) big[i] = {"Artist " + std::to_string(i), "Song " + std::to_string(i)};
+    const auto bigAll = searchSongs(big.size(), "", [&](size_t i) { return big[i]; });
+    check(bigAll.size() == 512 && bigAll.front() == 0 && bigAll.back() == 511, "512 songs empty query");
+    const auto bigHit = searchSongs(big.size(), "511", [&](size_t i) { return big[i]; });
+    check(bigHit == std::vector<uint16_t>({511}), "512 songs returns original index");
+}
 int main() {
     testPolicy(); testTags(); testReadAhead(); testBatch(); testPcm(); testVolume(); testActualAudioOutput(); testActualLcd(); testTransfer(); testButtons();
-    testSongInfo(); testNames(); testOrder(); testBattery(); testSettings(); testTouch();
-    std::cout<<"PASS: core, PCM fidelity, volume curve/cap, short writes, I2S lifecycle, ID3 bounds, read-ahead, sleep/wake, LCD protocol, upload names, buttons, seek, names, shuffle, battery, settings, touch\n";
+    testSongInfo(); testNames(); testOrder(); testBattery(); testSettings(); testTouch(); testSearch();
+    std::cout<<"PASS: core, PCM fidelity, volume curve/cap, short writes, I2S lifecycle, ID3 bounds, read-ahead, sleep/wake, LCD protocol, upload names, buttons, seek, names, shuffle, battery, settings, touch, search\n";
 }

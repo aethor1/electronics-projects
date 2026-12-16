@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "PlayerConfig.h"
+#include "SearchCore.h"
 #include "TouchCore.h"
 #include "PlayerUi.h"
 #include "WifiUpload.h"
@@ -76,6 +77,17 @@ static lv_obj_t *scrolled(lv_obj_t *parent) {
         if (lv_obj_t *found = scrolled(lv_obj_get_child(parent, i))) return found;
     return nullptr;
 }
+static lv_obj_t *verticalList(lv_obj_t *parent) {
+    if (lv_obj_has_flag(parent, LV_OBJ_FLAG_SCROLLABLE) && lv_obj_get_scroll_dir(parent) == LV_DIR_VER &&
+        !lv_obj_has_flag(parent, LV_OBJ_FLAG_HIDDEN) && lv_obj_get_y(parent) == 40)
+        return parent;
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(parent); ++i) {
+        lv_obj_t *child = lv_obj_get_child(parent, i);
+        if (lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN)) continue;
+        if (lv_obj_t *found = verticalList(child)) return found;
+    }
+    return nullptr;
+}
 static void expect(bool ok, const char *what) {
     printf("%s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) exit(1);
@@ -111,10 +123,51 @@ int main(int argc, char **argv) {
     static const char *const songs[][2] = {{"505", "Arctic Monkeys"}, {"Chest Pain (I Love)", "Malcolm Todd"},
         {"Good Job Malcolm", "Malcolm Todd"}, {"No Scrubs", "TLC"}, {"The Less I Know The Better", "Tame Impala"},
         {"A very long song title that will not fit on one line", "Some Artist"}};
-    actions.describeItem = [](size_t index, std::string &title, std::string &detail) {
-        title = songs[index % 6][0]; detail = songs[index % 6][1];
+    static bool fakeSearching;
+    static std::string fakeQuery;
+    static std::vector<uint16_t> fakeHits;
+    static int lastOpened = -1;
+    static auto applyFakeLibrary = [](bool toTop) {
+        ui::LibraryView v;
+        v.menus = false;
+        v.playlists = true;
+        v.queue = true;
+        v.searching = fakeSearching;
+        v.searchable = true;
+        static char footer[32];
+        if (fakeSearching) {
+            fakeHits = player::searchSongs(6, fakeQuery, [](size_t i) {
+                return player::TrackNames{songs[i][1], songs[i][0]};
+            });
+            v.count = fakeHits.size();
+            v.current = -1;
+            for (size_t i = 0; i < fakeHits.size(); ++i)
+                if (fakeHits[i] == 3) { v.current = int(i); break; }
+            v.empty = "No songs found.";
+            snprintf(footer, sizeof(footer), "%u FOUND", unsigned(fakeHits.size()));
+            v.footer = footer;
+        } else {
+            v.count = 6;
+            v.current = 3;
+            v.footer = "6 SONGS";
+        }
+        ui::setLibrary(v, toTop);
     };
-    actions.openItem = [](size_t) { ++opened; };
+    actions.describeItem = [](size_t index, std::string &title, std::string &detail) {
+        const size_t track = fakeSearching ? (index < fakeHits.size() ? fakeHits[index] : 0) : index % 6;
+        title = songs[track][0]; detail = songs[track][1];
+    };
+    actions.openItem = [](size_t index) { ++opened; lastOpened = int(index); };
+    actions.search = [](const char *query) {
+        fakeSearching = true;
+        fakeQuery = query ? query : "";
+        applyFakeLibrary(true);
+    };
+    actions.back = [] {
+        fakeSearching = false;
+        fakeQuery.clear();
+        applyFakeLibrary(true);
+    };
     static int powered = -1, cancelled, added, opens;
     actions.power = [](ui::PowerAction action) { powered = int(action); };
     actions.overlayDone = [] { ++cancelled; };
@@ -141,7 +194,7 @@ int main(int argc, char **argv) {
     shot("2-now-playing-paused");
 
     ui::LibraryView view;
-    view.count = 172; view.current = 3; view.menus = false; view.footer = "172 SONGS";
+    view.count = 172; view.current = 3; view.menus = false; view.searchable = true; view.footer = "172 SONGS";
     ui::setLibrary(view, true);
     ui::showTab(ui::kLibrary);
     shot("3-library");
@@ -265,7 +318,66 @@ int main(int argc, char **argv) {
     expect(ui::activeTab() == ui::kPlayer, "an open menu blocks swipes");
     ui::closeItemMenu();
 
-    printf("lvgl_heap_used after_create=%zu library_172=%zu wifi_overlay=%zu of %u\n",
-           afterCreate, fullFolder, withQr, unsigned(LV_MEM_SIZE));
+    fakeSearching = false; fakeQuery.clear();
+    applyFakeLibrary(true);
+    ui::showTab(ui::kLibrary);
+    tap(218, 46);
+    expect(fakeSearching && fakeQuery.empty(), "search button opens search");
+    const size_t withSearch = heapUsed();
+    shot("i-search-empty");
+    lv_obj_t *listObj = verticalList(lv_scr_act());
+    expect(listObj != nullptr && lv_obj_get_height(listObj) == 98, "keyboard shrinks list to space above it");
+    drag(100, 150, 75, 0);
+    drag(100, 150, 75, 0);
+    drag(100, 150, 75, 0);
+    expect(lv_obj_get_scroll_y(listObj) >= 6 * 44 - 98, "last result is reachable by scrolling while typing");
+    opened = 0; lastOpened = -1;
+    tap(100, 145);
+    expect(opened == 1 && lastOpened == 5, "tapping scrolled last result opens that row");
+    tap(199, 261);
+    expect(fakeQuery == "m", "tapping m calls act.search with m");
+    tap(15, 223);
+    expect(fakeQuery == "ma", "tapping a calls act.search with ma");
+    tap(225, 223);
+    expect(fakeQuery == "mal", "tapping l calls act.search with mal");
+    shot("j-search-typing");
+    opened = 0;
+    tap(90, 299);
+    expect(ui::activeTab() == ui::kLibrary && opened == 0 && fakeQuery == "mal ", "space inserts space without hitting nav or list");
+    tap(225, 261);
+    expect(fakeQuery == "mal", "backspace removes last character");
+    tap(15, 261);
+    tap(108, 191);
+    expect(fakeQuery == "mal5", "123 switches to digits");
+    tap(221, 242);
+    expect(fakeQuery == "mal", "backspace works on digits map");
+    tap(26, 293);
+    tap(100, 261);
+    expect(fakeQuery == "malc", "abc switches back to letters");
+    tap(208, 299);
+    expect(lv_obj_get_height(listObj) == 190, "Done hides keyboard and restores full list height");
+    shot("k-search-results");
+    opened = 0; lastOpened = -1;
+    tap(100, 88);
+    expect(opened == 1 && lastOpened == 0, "tapping a result row opens that row");
+    tap(145, 46);
+    expect(lv_obj_get_height(listObj) == 98, "tapping query field shows keyboard again");
+    ui::showTab(ui::kPlayer);
+    expect(lv_obj_get_height(listObj) == 190, "leaving tab hides keyboard");
+    ui::showTab(ui::kLibrary);
+    expect(fakeSearching && fakeQuery == "malc" && lv_obj_get_height(listObj) == 190, "returning to tab keeps query with keyboard hidden");
+    tap(145, 46);
+    swipe(210, 40, 223);
+    expect(ui::activeTab() == ui::kLibrary, "swipe across keyboard keeps the tab");
+    while (!fakeQuery.empty()) tap(225, 261);
+    for (int i = 0; i < 3; ++i) tap(50, 261);
+    expect(fakeQuery == "zzz" && fakeHits.empty(), "zzz produces no matches");
+    shot("l-search-none");
+    tap(30, 46);
+    expect(!fakeSearching && lv_obj_get_height(listObj) == 190, "back leaves search and restores list");
+    shot("m-library-tabs");
+
+    printf("lvgl_heap_used after_create=%zu library_172=%zu wifi_overlay=%zu search=%zu of %u\n",
+           afterCreate, fullFolder, withQr, withSearch, unsigned(LV_MEM_SIZE));
     return 0;
 }
